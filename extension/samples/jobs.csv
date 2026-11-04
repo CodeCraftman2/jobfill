@@ -1,0 +1,6 @@
+link,company,role,status,applied_on,notes,expected_ctc
+http://localhost:8765/test-form.html,Local Test Co,Test Engineer,,,,350000
+http://localhost:8765/test-form.html?row=2,Second Test Co,QA Intern,,,,
+http://localhost:8765/test-form.html?row=3,Third Test Co,Support Analyst,,,,
+http://localhost:8765/test-form.html?row=4,Fourth Test Co,Data Intern,,,,
+http://localhost:8765/test-form.html?row=5,Fifth Test Co,Web Intern,,,,

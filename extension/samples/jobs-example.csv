@@ -1,0 +1,5 @@
+link,company,role,resume,expected_ctc,status,applied_on,notes
+https://example.com/jobs/sales-executive,Acme Corp,Sales Executive,,,,,
+https://example.com/jobs/software-engineer,Globex,Software Engineer,,450000,,,
+https://example.com/jobs/business-development,Initech,Business Development Associate,Sales_Resume,,,,
+https://example.com/jobs/support,Umbrella,Customer Support Associate,,,,,

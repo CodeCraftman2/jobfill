@@ -1,0 +1,11 @@
+# Claude Code config stays local; it is not part of the project's contributions
+.claude/
+CLAUDE.md
+node_modules/
+*.log
+.chrome-test-profile/
+.cache/
+*.pem
+*.crx
+my-profile.json
+Yagya_Job_Tracker.xlsx

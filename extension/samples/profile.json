@@ -1,0 +1,111 @@
+{
+  "personal": {
+    "firstName": "Yagya",
+    "lastName": "Saini",
+    "fullName": "Yagya Saini",
+    "email": "moneyyst399@gmail.com",
+    "phone": "",
+    "city": "New Delhi",
+    "state": "Delhi",
+    "country": "India",
+    "linkedin": "https://linkedin.com/in/yagya-saini",
+    "github": "https://github.com/CodeCraftman2",
+    "portfolio": "https://codecraftman2.github.io",
+    "nationality": "Indian"
+  },
+  "education": {
+    "degree": "B.Tech",
+    "branch": "Computer Science Engineering",
+    "college": "ITER, Siksha 'O' Anusandhan University",
+    "graduationYear": "2026",
+    "startYear": "2022"
+  },
+  "job": {
+    "experienceYears": "0",
+    "fresher": "Yes",
+    "currentCTC": "180000",
+    "expectedCTC": "300000",
+    "noticePeriod": "Immediate",
+    "preferredLocation": "Remote / Delhi",
+    "willingToRelocate": "Delhi NCR",
+    "nightShift": "Yes",
+    "workMode": "Remote or On-site (Delhi)",
+    "workAuthorization": "Yes",
+    "requiresSponsorship": "No"
+  },
+  "rules": [
+    {
+      "match": [
+        "notice period",
+        "joining",
+        "start date",
+        "availability"
+      ],
+      "value": "Immediate"
+    },
+    {
+      "match": [
+        "expected ctc",
+        "expected salary",
+        "salary expectation"
+      ],
+      "value": "300000"
+    },
+    {
+      "match": [
+        "current ctc",
+        "current salary"
+      ],
+      "value": "180000"
+    },
+    {
+      "match": [
+        "night shift",
+        "us shift",
+        "uk shift",
+        "rotational shift"
+      ],
+      "value": "Yes"
+    },
+    {
+      "match": [
+        "years of experience",
+        "total experience"
+      ],
+      "value": "0"
+    },
+    {
+      "match": [
+        "how did you hear"
+      ],
+      "value": "LinkedIn"
+    }
+  ],
+  "answers": {
+    "aboutMe": "B.Tech CSE (2026) with three internships across full-stack and Android development.",
+    "whyThisRole": "I enjoy research and clear communication, and want to grow in B2B lead generation."
+  },
+  "experience": [
+    {
+      "title": "Full Stack Developer Intern",
+      "company": "Massless Innovation Pvt. Ltd. (Karkhana Hub)",
+      "start": "Oct 2025",
+      "end": "Mar 2026",
+      "type": "internship"
+    },
+    {
+      "title": "Full Stack Developer Intern",
+      "company": "Twinverse Technology Pvt. Ltd.",
+      "start": "Apr 2025",
+      "end": "Jul 2025",
+      "type": "internship"
+    },
+    {
+      "title": "Android Developer (Intern)",
+      "company": "Mobogage Private Limited",
+      "start": "May 2024",
+      "end": "Jul 2024",
+      "type": "internship"
+    }
+  ]
+}

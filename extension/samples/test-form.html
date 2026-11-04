@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>JobFill test form</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; max-width: 640px; margin: 24px auto; }
+    label, legend { display: block; margin-top: 12px; font-weight: 600; }
+    input[type=text], input[type=email], input[type=tel], textarea, select { width: 100%; padding: 6px; box-sizing: border-box; }
+    fieldset { border: 0; padding: 0; margin: 0; }
+    .opt { font-weight: 400; display: inline-block; margin-right: 12px; }
+    #step2 { display: none; }
+    pre { background: #f3f4f6; padding: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Apply: Test Engineer</h1>
+  <form id="app" onsubmit="window.__submitted = true; return false;">
+    <label for="fn">First name *</label><input id="fn" name="firstName" type="text" required>
+    <label for="ln">Last name</label><input id="ln" name="lastName" type="text">
+    <label for="em">Email address</label><input id="em" name="email" type="email">
+    <label for="ph">Mobile number</label><input id="ph" name="phone" type="tel">
+    <label for="notice">Notice period</label>
+    <select id="notice" name="notice">
+      <option value="">Select...</option>
+      <option>Immediate</option><option>15 days</option><option>30 days</option><option>60 days</option>
+    </select>
+    <fieldset>
+      <legend>Are you open to night shifts?</legend>
+      <label class="opt"><input type="radio" name="night" value="y"> Yes</label>
+      <label class="opt"><input type="radio" name="night" value="n"> No</label>
+    </fieldset>
+    <fieldset>
+      <legend>Preferred work mode</legend>
+      <label class="opt"><input type="checkbox" name="mode" value="remote"> Remote</label>
+      <label class="opt"><input type="checkbox" name="mode" value="onsite"> On-site</label>
+    </fieldset>
+    <label for="about">Tell us about yourself</label><textarea id="about" name="about" rows="3"></textarea>
+    <label for="cv">Upload your resume</label><input id="cv" name="resume" type="file">
+    <label for="dsal">Desired salary per month</label><input id="dsal" name="dsal" type="text">
+    <label for="ctc">Expected CTC (controlled input)</label><input id="ctc" name="ctc" type="text">
+    <label class="opt"><input type="checkbox" id="agree" name="agree"> I agree to the terms (left for you)</label>
+    <div id="step2">
+      <label for="exp">Total experience in years</label><input id="exp" name="exp" type="text">
+    </div>
+    <p><button type="submit" id="submit">Submit application</button> (JobFill must never click this)</p>
+  </form>
+  <pre id="state"></pre>
+  <script>
+    // Mimic React's value tracker: assigning el.value directly is invisible to the "framework";
+    // only the native prototype setter followed by an input event updates its state.
+    window.reactState = { ctc: '' };
+    (function () {
+      const el = document.getElementById('ctc');
+      const nativeDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      let tracked = '';
+      Object.defineProperty(el, 'value', {
+        configurable: true,
+        get() { return nativeDesc.get.call(this); },
+        set(v) { tracked = String(v); nativeDesc.set.call(this, v); },
+      });
+      el.addEventListener('input', () => {
+        const cur = nativeDesc.get.call(el);
+        if (cur !== tracked) { tracked = cur; window.reactState.ctc = cur; show(); }
+      });
+    })();
+    function show() { document.getElementById('state').textContent = 'react state: ' + JSON.stringify(window.reactState); }
+    show();
+    // Multi-step form: the second step appears after a delay (tests the MutationObserver refill).
+    setTimeout(() => { document.getElementById('step2').style.display = 'block'; }, 1200);
+  </script>
+</body>
+</html>

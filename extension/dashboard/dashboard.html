@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobFill Dashboard</title>
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <header><h1>JobFill</h1><p>Fill the form, you click Submit. Everything stays in this browser.</p></header>
+
+  <section class="cards">
+    <div class="card">
+      <h2>1 · Profile</h2>
+      <input type="file" id="profileFile" accept=".json,application/json">
+      <div id="profileStatus" class="status"></div>
+      <ul id="profileErrors" class="errors"></ul>
+    </div>
+    <div class="card">
+      <h2>2 · Resumes (PDF, max 2 MB each)</h2>
+      <input type="file" id="resumeFiles" accept=".pdf,application/pdf" multiple>
+      <div id="resumeStatus" class="status"></div>
+    </div>
+    <div class="card">
+      <h2>3 · Jobs (.xlsx / .csv)</h2>
+      <input type="file" id="jobsFile" accept=".xlsx,.xls,.csv">
+      <div id="jobsStatus" class="status"></div>
+      <ul id="jobsErrors" class="errors"></ul>
+    </div>
+  </section>
+
+  <section class="card mapping">
+    <h2>Resume mapping</h2>
+    <p class="status">Each job's <code>role</code> (or a title / position / category column, else the words in the link) is checked against the rules top to bottom. The first match picks the resume. A <code>resume</code> column in the sheet overrides this for that row.</p>
+    <table id="resumeTable">
+      <thead><tr><th>Label</th><th>File</th><th>Size</th><th>Default</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <table id="ruleTable">
+      <thead><tr><th>If the role contains (comma separated)</th><th>Use resume</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <button id="addRule">+ Add rule</button>
+    <button id="addStarter" title="Adds rules for 57 common job titles plus generic sales and technical keywords">+ Add starter rules (57 titles + keywords)</button>
+    <div id="starterStatus" class="status"></div>
+  </section>
+
+  <section>
+    <div class="bar">
+      <h2>Queue</h2>
+      <div>
+        <button id="start" class="primary">Start / Resume</button>
+        <button id="pause">Pause</button>
+        <button id="exportXlsx">Export .xlsx</button>
+        <button id="exportCsv">Export .csv</button>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table id="queueTable">
+        <thead><tr><th>#</th><th>Company</th><th>Role</th><th>Link</th><th>Resume</th><th>Status</th><th>Applied on</th><th>Notes</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty" class="status">No jobs loaded yet.</p>
+    </div>
+  </section>
+
+  <section class="card learned">
+    <h2>Saved answers</h2>
+    <p class="status">Answers JobFill learned from what you typed. They are used before your profile rules when the same, or a very similar, question appears. Edit or delete any of them.</p>
+    <table id="learnedTable">
+      <thead><tr><th>Question</th><th>Answer</th><th>Saved</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="learnedEmpty" class="status">Nothing saved yet. Type an answer into a field JobFill left amber, then choose Save in the panel.</p>
+  </section>
+
+  <section class="card settings">
+    <h2>Settings</h2>
+    <label><input type="checkbox" id="overwrite"> Overwrite fields that already have a value</label>
+    <label><input type="checkbox" id="sameTab"> Reuse the same tab for each job (otherwise a new tab)</label>
+    <label><input type="checkbox" id="learnPrompt"> Offer to remember answers I type into fields JobFill could not fill</label>
+    <label><input type="checkbox" id="learnAuto"> Save them without asking (not recommended)</label>
+    <label><input type="checkbox" id="fuzzyResume"> Match similar job titles to a resume (offline, no data leaves this browser)</label>
+    <label><input type="checkbox" id="geminiResume"> Ask Gemini to choose the resume when no rule matches (sends the job title and resume names to Google)</label>
+    <label><input type="checkbox" id="geminiPlan"> Let Gemini suggest answers for fields JobFill could not fill, e.g. a dropdown with no "0" (sends those fields' labels and options, your profile, the selected PDF resume and the job title to Google)</label>
+    <label><input type="checkbox" id="geminiEnabled"> Use Gemini for unmatched open-ended questions (sends your profile and the selected PDF resume to Google)</label>
+    <label>Gemini API key <input type="password" id="geminiKey" autocomplete="off" placeholder="your own free-tier key"></label>
+    <label>Gemini model <input type="text" id="geminiModel" placeholder="gemini-2.0-flash"></label>
+    <button id="clearAll" class="warn">Clear all data</button>
+  </section>
+
+  <script src="../lib/xlsx.full.min.js"></script>
+  <script src="../lib/profile-schema.js"></script>
+  <script src="../lib/jobs.js"></script>
+  <script src="../lib/matcher.js"></script>
+  <script src="../lib/resumes.js"></script>
+  <script src="../lib/starter-rules.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

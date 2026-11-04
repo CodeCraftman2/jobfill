@@ -1,0 +1,308 @@
+// Dashboard: uploads, queue table, export, settings.
+// Queue mutations go through the background worker so they never race with queue state changes.
+const $ = (id) => document.getElementById(id);
+const { validateProfile } = JobFillSchema;
+const { STATUSES, rowsFromAoa, aoaFromQueue, exportName } = JobFillJobs;
+
+const MAX_RESUME_BYTES = 2 * 1024 * 1024;
+const SETTING_DEFAULTS = { overwrite: false, sameTab: false, geminiEnabled: false, geminiKey: '', geminiModel: 'gemini-2.0-flash', learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiResume: false, geminiPlan: false };
+
+const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
+
+function showErrors(listId, errors) {
+  const ul = $(listId);
+  ul.replaceChildren(...errors.map((e) => Object.assign(document.createElement('li'), { textContent: e })));
+}
+
+function setStatus(id, text, ok) {
+  const el = $(id);
+  el.textContent = text;
+  el.classList.toggle('ok', !!ok);
+}
+
+// ---- profile ---------------------------------------------------------------
+
+async function onProfile(file) {
+  showErrors('profileErrors', []);
+  if (!file) return;
+  let profile;
+  try {
+    profile = JSON.parse(await file.text());
+  } catch (err) {
+    setStatus('profileStatus', 'Not loaded.');
+    return showErrors('profileErrors', ['Invalid JSON: ' + err.message]);
+  }
+  const errors = validateProfile(profile);
+  if (errors.length) {
+    setStatus('profileStatus', 'Not loaded.');
+    return showErrors('profileErrors', errors);
+  }
+  await chrome.storage.local.set({ profile });
+  renderProfile(profile);
+}
+
+function renderProfile(profile) {
+  if (!profile) return setStatus('profileStatus', 'No profile loaded.');
+  const name = profile.personal.fullName || profile.personal.firstName || profile.personal.email;
+  setStatus('profileStatus', `Loaded: ${name} · ${(profile.rules || []).length} rules`, true);
+}
+
+// ---- resumes and mapping ---------------------------------------------------
+
+const { withLegacy, pickResume } = JobFillResumes;
+let resumeState = { resumes: [], rules: [], defaultId: null };
+let fuzzyOn = true; // mirrors the fuzzyResume setting for the Resume column preview
+
+function toBase64(buffer) {
+  let bin = '';
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+const kb = (r) => Math.round((r.base64.length * 3) / 4 / 1024);
+
+async function saveResumes() {
+  const { resumes, rules, defaultId } = resumeState;
+  await chrome.storage.local.set({ resumes, resumeRules: rules, defaultResumeId: defaultId });
+  await chrome.storage.local.remove('resume'); // legacy single-resume key
+}
+
+async function onResumes(files) {
+  const problems = [];
+  for (const file of files) {
+    if (file.size > MAX_RESUME_BYTES) { problems.push(`${file.name}: larger than 2 MB, skipped.`); continue; }
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      problems.push(`${file.name}: only PDF resumes are supported.`);
+      continue;
+    }
+    resumeState.resumes.push({
+      id: crypto.randomUUID(),
+      label: file.name.replace(/\.pdf$/i, ''),
+      name: file.name,
+      type: 'application/pdf',
+      base64: toBase64(await file.arrayBuffer()),
+    });
+  }
+  if (!resumeState.defaultId && resumeState.resumes.length) resumeState.defaultId = resumeState.resumes[0].id;
+  await saveResumes();
+  if (problems.length) setStatus('resumeStatus', problems.join(' '));
+}
+
+function tableRow(...children) {
+  const tr = document.createElement('tr');
+  for (const child of children) {
+    const td = document.createElement('td');
+    td.append(child);
+    tr.append(td);
+  }
+  return tr;
+}
+
+function renderResumes(data) {
+  resumeState = {
+    resumes: withLegacy(data),
+    rules: data.resumeRules || [],
+    defaultId: data.defaultResumeId || null,
+  };
+  const { resumes, rules } = resumeState;
+  setStatus('resumeStatus', resumes.length ? `${resumes.length} resume(s) loaded` : 'No resumes loaded.', resumes.length > 0);
+
+  $('resumeTable').hidden = !resumes.length;
+  $('resumeTable').tBodies[0].replaceChildren(...resumes.map((r) => {
+    const label = Object.assign(document.createElement('input'), { type: 'text', value: r.label });
+    label.onchange = () => { r.label = label.value.trim() || r.name; saveResumes(); };
+    const def = Object.assign(document.createElement('input'), { type: 'radio', name: 'defaultResume', checked: r.id === resumeState.defaultId });
+    def.onchange = () => { resumeState.defaultId = r.id; saveResumes(); };
+    const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
+    del.onclick = () => {
+      resumeState.resumes = resumes.filter((x) => x.id !== r.id);
+      resumeState.rules = rules.filter((x) => x.resumeId !== r.id);
+      if (resumeState.defaultId === r.id) resumeState.defaultId = resumeState.resumes[0] ? resumeState.resumes[0].id : null;
+      saveResumes();
+    };
+    return tableRow(label, r.name, kb(r) + ' KB', def, del);
+  }));
+
+  $('ruleTable').hidden = !rules.length;
+  $('ruleTable').tBodies[0].replaceChildren(...rules.map((rule, i) => {
+    const kw = Object.assign(document.createElement('input'), { type: 'text', value: rule.keywords, placeholder: 'sales, business development' });
+    kw.onchange = () => { rule.keywords = kw.value; saveResumes(); };
+    const sel = document.createElement('select');
+    for (const r of resumes) sel.add(new Option(r.label, r.id, false, r.id === rule.resumeId));
+    sel.onchange = () => { rule.resumeId = sel.value; saveResumes(); };
+    const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
+    del.onclick = () => { rules.splice(i, 1); saveResumes(); };
+    return tableRow(kw, sel, del);
+  }));
+  $('addRule').disabled = !resumes.length;
+  $('addStarter').disabled = !resumes.length;
+}
+
+// ---- jobs ------------------------------------------------------------------
+
+async function onJobs(file) {
+  showErrors('jobsErrors', []);
+  if (!file) return;
+  try {
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const sheet = wb.Sheets[wb.SheetNames[0]]; // first sheet only
+    const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+    const { headers, rows, skipped, headerRow } = rowsFromAoa(aoa, JobFillJobs.hyperlinkMap(XLSX, sheet));
+    await send('SET_QUEUE', { headers, rows });
+    const done = rows.filter((r) => r.status === 'Applied').length;
+    const notes = [`header found on row ${headerRow}`, done && `${done} already Applied (will not be reopened)`, skipped && `${skipped} rows skipped: no usable link`];
+    showErrors('jobsErrors', notes.filter(Boolean));
+  } catch (err) {
+    setStatus('jobsStatus', 'Not loaded.');
+    showErrors('jobsErrors', [err.message]);
+  }
+}
+
+function renderQueue(queue) {
+  const rows = (queue && queue.rows) || [];
+  $('empty').hidden = rows.length > 0;
+  $('queueTable').hidden = rows.length === 0;
+  setStatus('jobsStatus', rows.length ? `${rows.length} jobs loaded` : 'No jobs loaded.', rows.length > 0);
+
+  const body = $('queueTable').tBodies[0];
+  body.replaceChildren(...rows.map((row, i) => buildRow(row, i, queue.currentIndex === i)));
+}
+
+function buildRow(row, i, isCurrent) {
+  const tr = document.createElement('tr');
+  if (isCurrent) tr.className = 'cur';
+  const cell = (child, cls) => {
+    const td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.append(child);
+    tr.append(td);
+  };
+  cell(String(i + 1));
+  cell(row.company || '');
+  cell(row.role || '');
+  const a = Object.assign(document.createElement('a'), { textContent: row.link, href: row.link, target: '_blank', rel: 'noopener' });
+  cell(a, 'link');
+  const { resume, reason } = pickResume(row, { ...resumeState, fuzzy: fuzzyOn });
+  cell(resume ? `${resume.label} (${reason})` : reason ? `none (${reason})` : '-');
+
+  const sel = document.createElement('select');
+  for (const s of STATUSES) sel.add(new Option(s, s, false, s === (row.status || 'Pending')));
+  sel.onchange = () => send('UPDATE_ROW', { index: i, patch: patchForStatus(sel.value) });
+  cell(sel);
+
+  cell(row.applied_on || '');
+  const notes = Object.assign(document.createElement('input'), { type: 'text', value: row.notes || '' });
+  notes.onchange = () => send('UPDATE_ROW', { index: i, patch: { notes: notes.value } });
+  cell(notes);
+  return tr;
+}
+
+function patchForStatus(status) {
+  return { status, applied_on: status === 'Applied' ? new Date().toISOString().slice(0, 10) : '' };
+}
+
+async function exportAs(ext) {
+  const { queue } = await chrome.storage.local.get('queue');
+  if (!queue || !queue.rows.length) return;
+  const ws = XLSX.utils.aoa_to_sheet(aoaFromQueue(queue.headers, queue.rows));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'jobs');
+  XLSX.writeFile(wb, `${exportName()}.${ext}`, { bookType: ext });
+}
+
+// ---- saved (learned) answers -------------------------------------------------
+
+let learnedList = [];
+
+function renderLearned(list) {
+  learnedList = list || [];
+  $('learnedEmpty').hidden = learnedList.length > 0;
+  $('learnedTable').hidden = learnedList.length === 0;
+  const save = () => chrome.storage.local.set({ learned: learnedList });
+  $('learnedTable').tBodies[0].replaceChildren(...learnedList.map((entry, i) => {
+    const q = Object.assign(document.createElement('input'), { type: 'text', value: entry.label });
+    q.onchange = () => { entry.label = q.value.trim() || entry.label; save(); };
+    const a = Object.assign(document.createElement('input'), { type: 'text', value: entry.answer });
+    a.onchange = () => { entry.answer = a.value.trim(); save(); };
+    const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
+    del.onclick = () => { learnedList.splice(i, 1); save(); };
+    return tableRow(q, a, entry.saved || '', del);
+  }));
+}
+
+// ---- settings --------------------------------------------------------------
+
+const SETTING_FIELDS = ['overwrite', 'sameTab', 'learnPrompt', 'learnAuto', 'fuzzyResume', 'geminiEnabled', 'geminiResume', 'geminiPlan', 'geminiKey', 'geminiModel'];
+
+function renderSettings(settings) {
+  const s = { ...SETTING_DEFAULTS, ...(settings || {}) };
+  fuzzyOn = s.fuzzyResume !== false;
+  for (const key of SETTING_FIELDS) {
+    const el = $(key);
+    if (el.type === 'checkbox') el.checked = s[key];
+    else el.value = s[key];
+  }
+}
+
+async function saveSettings() {
+  const settings = {};
+  for (const key of SETTING_FIELDS) {
+    const el = $(key);
+    settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  }
+  settings.geminiModel = settings.geminiModel || SETTING_DEFAULTS.geminiModel;
+  await chrome.storage.local.set({ settings });
+}
+
+// ---- wiring ----------------------------------------------------------------
+
+$('profileFile').onchange = (e) => onProfile(e.target.files[0]);
+$('resumeFiles').onchange = (e) => { onResumes([...e.target.files]); e.target.value = ''; };
+$('addStarter').onclick = async () => {
+  const added = JobFillStarterRules.buildStarterRules(resumeState.resumes, resumeState.rules, resumeState.defaultId);
+  resumeState.rules.push(...added);
+  await saveResumes();
+  setStatus('starterStatus', added.length ? `Added ${added.length} rules at the bottom of the list. Check each one's resume.` : 'Starter rules are already in the list.', true);
+};
+$('addRule').onclick = () => {
+  resumeState.rules.push({ keywords: '', resumeId: resumeState.resumes[0].id });
+  saveResumes();
+};
+$('jobsFile').onchange = (e) => onJobs(e.target.files[0]);
+$('start').onclick = () => send('START');
+$('pause').onclick = () => send('PAUSE');
+$('exportXlsx').onclick = () => exportAs('xlsx');
+$('exportCsv').onclick = () => exportAs('csv');
+for (const key of SETTING_FIELDS) $(key).onchange = saveSettings;
+$('clearAll').onclick = async () => {
+  if (!confirm('Delete your profile, resume, job queue and settings from this browser?')) return;
+  await chrome.storage.local.clear();
+};
+
+async function init() {
+  const data = await chrome.storage.local.get(['profile', 'resume', 'resumes', 'resumeRules', 'defaultResumeId', 'queue', 'settings', 'learned']);
+  renderProfile(data.profile);
+  renderResumes(data);
+  renderQueue(data.queue);
+  renderSettings(data.settings);
+  renderLearned(data.learned);
+}
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.queue) renderQueue(changes.queue.newValue);
+  if (changes.profile) renderProfile(changes.profile.newValue);
+  if (changes.resume || changes.resumes || changes.resumeRules || changes.defaultResumeId) {
+    chrome.storage.local.get(['resume', 'resumes', 'resumeRules', 'defaultResumeId', 'queue']).then((d) => {
+      renderResumes(d);
+      renderQueue(d.queue); // refresh the per-row resume preview
+    });
+  }
+  if (changes.settings) {
+    renderSettings(changes.settings.newValue);
+    chrome.storage.local.get('queue').then((d) => renderQueue(d.queue)); // fuzzy toggle changes the Resume column
+  }
+  if (changes.learned) renderLearned(changes.learned.newValue);
+});
+
+init();

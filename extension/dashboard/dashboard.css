@@ -1,0 +1,30 @@
+:root { color-scheme: light dark; --bd: #d1d5db; --muted: #6b7280; --ok: #16a34a; --bad: #b91c1c; }
+body { font: 14px/1.5 system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+h1 { margin: 0; } header p { color: var(--muted); margin: 2px 0 20px; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.card { border: 1px solid var(--bd); border-radius: 10px; padding: 12px 14px; }
+.status { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.status.ok { color: var(--ok); }
+.errors { color: var(--bad); font-size: 13px; padding-left: 18px; margin: 6px 0 0; }
+.bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+button { font: inherit; padding: 6px 12px; border: 1px solid var(--bd); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+button.primary { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.warn { background: var(--bad); border-color: var(--bad); color: #fff; margin-top: 10px; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--bd); border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--bd); vertical-align: middle; }
+td.link { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td input[type=text] { width: 100%; min-width: 160px; font: inherit; }
+tr.cur { background: rgba(37, 99, 235, .12); }
+.settings label { display: block; margin: 6px 0; }
+.settings input[type=text], .settings input[type=password] { font: inherit; margin-left: 6px; width: 260px; }
+
+.mapping { margin-bottom: 24px; }
+.mapping table { margin: 8px 0; }
+.mapping input[type=text], .mapping select { font: inherit; width: 100%; min-width: 140px; }
+.mapping th, .mapping td { padding: 4px 8px; }
+
+.learned { margin-bottom: 24px; }
+.learned table { width: 100%; margin: 8px 0; }
+.learned input[type=text] { font: inherit; width: 100%; min-width: 160px; }

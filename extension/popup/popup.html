@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>JobFill</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>JobFill</h1>
+  <div id="where" class="where">No queue loaded</div>
+  <div id="counts" class="counts"></div>
+  <div class="row">
+    <button id="start" class="primary">Start</button>
+    <button id="pause">Pause</button>
+  </div>
+  <div class="row">
+    <button id="next">Applied → Next</button>
+    <button id="skip">Skip</button>
+  </div>
+  <div class="row">
+    <input id="reason" placeholder="Fail reason (optional)">
+    <button id="fail" class="warn">Fail</button>
+  </div>
+  <button id="dash" class="link">Open dashboard</button>
+  <div id="msg" class="msg"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
