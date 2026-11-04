@@ -8,4 +8,7 @@ node_modules/
 *.pem
 *.crx
 my-profile.json
+# personal job sheets used only for local testing — never committed
 Yagya_Job_Tracker.xlsx
+Fast Moving Roles.xlsx
+*.xlsx

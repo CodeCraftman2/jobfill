@@ -231,6 +231,74 @@ test('jobs: the real tracker workbook imports (skipped when the file is absent)'
   assert.ok(rows.every((r) => /^https?:\/\//.test(r.link)), 'every row has a real URL, not "Open job page"');
 });
 
+test('jobs: hostLabel turns a link host into a short company name', () => {
+  assert.equal(J.hostLabel('https://jobs.micro1.ai/post/abc'), 'Micro1');
+  assert.equal(J.hostLabel('https://sme.careers/apply?x=1'), 'Sme');
+  assert.equal(J.hostLabel('https://experts.afterquery.com/apply/3d'), 'Afterquery');
+  assert.equal(J.hostLabel('https://boards.greenhouse.io/acme/jobs/1'), 'Greenhouse');
+  assert.equal(J.hostLabel('not a url'), '');
+});
+
+test('jobs: scan mode reads several side-by-side tables, no named link column', () => {
+  // two tables: cols 0-4 (S.No, Title, Pay, Apply Now, View JD) and cols 6-8 (S.No, Title, Apply)
+  const aoa = [
+    ['', '', '', '', '', '', 'Micro1 (Remote)', '', ''],
+    ['S.No', 'Job Title', 'Pay Rate', 'Apply Now', 'View JD', '', 'S.No', 'Job Title', 'Apply'],
+    ['1', 'Accountant', '$65', 'Apply Here', 'View JD', '', '1', 'AI Trainer', 'Apply Here'],
+    ['2', 'Biologist', '$40', 'Apply Here', 'View JD', '', '2', 'Writer', 'Apply Here'],
+    ['3', 'Ghost', '', 'Apply Here', '', '', '', '', 'Apply Here'],
+  ];
+  const links = {
+    '2,3': 'https://acme.com/a1', '3,3': 'https://acme.com/a2', '4,3': 'https://acme.com/a3',
+    '2,4': 'https://acme.com/jd1', '3,4': 'https://acme.com/jd2',
+    '2,8': 'https://beta.io/b1', '3,8': 'https://beta.io/b1', '4,8': 'https://beta.io/b3',
+  };
+  const res = J.rowsFromAoa(aoa, links);
+  assert.equal(res.mode, 'scan');
+  assert.equal(res.tables, 2);
+  // rows come out in sheet order, both tables interleaved per row
+  assert.deepEqual(res.rows.map((r) => r.role), ['Accountant', 'AI Trainer', 'Biologist', 'Ghost']);
+  assert.deepEqual(res.rows.map((r) => r.link), ['https://acme.com/a1', 'https://beta.io/b1', 'https://acme.com/a2', 'https://acme.com/a3']);
+  assert.equal(res.skipped, 1); // beta.io/b1 appears twice -> second dropped
+  assert.equal(res.noTitle, 1); // beta.io/b3 has no job title beside it -> dropped
+  assert.deepEqual(res.rows.map((r) => r.company), ['Acme', 'Beta', 'Acme', 'Acme']);
+  assert.deepEqual(res.rows.map((r) => r.pay), ['$65', '', '$40', '']);
+  assert.deepEqual(res.rows.map((r) => r.jd_link), ['https://acme.com/jd1', '', 'https://acme.com/jd2', '']);
+  assert.deepEqual(res.headers, ['company', 'role', 'pay', 'link', 'jd_link', 'status', 'applied_on', 'notes']);
+});
+
+test('jobs: scan mode needs real hyperlinks; a titles-only sheet still throws', () => {
+  assert.throws(() => J.rowsFromAoa([['S.No', 'Job Title', 'Apply'], ['1', 'Accountant', 'Apply Here']]), /link/i);
+});
+
+test('jobs: a named link column still wins over scanning (columns mode)', () => {
+  // a hyperlink elsewhere (here on the title cell) must not pull us into scan mode
+  const res = J.rowsFromAoa([['Job Title', 'link'], ['Accountant', 'https://acme.com/a1']], { '1,0': 'https://acme.com/profile' });
+  assert.equal(res.mode, 'columns');
+  assert.equal(res.rows[0].link, 'https://acme.com/a1'); // link column's text URL used
+  assert.equal(res.rows[0].role, 'Accountant');
+});
+
+test('jobs: the real aggregator workbook imports (skipped when the file is absent)', { skip: !require('node:fs').existsSync(__dirname + '/../Fast Moving Roles.xlsx') }, () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  sandbox.self = sandbox.window = sandbox;
+  vm.runInContext(fs.readFileSync(__dirname + '/../extension/lib/xlsx.full.min.js', 'utf8'), sandbox);
+  const X = sandbox.XLSX;
+  const wb = X.read(fs.readFileSync(__dirname + '/../Fast Moving Roles.xlsx'), { type: 'buffer' });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const aoa = X.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+  const res = J.rowsFromAoa(aoa, J.hyperlinkMap(X, sheet));
+  assert.equal(res.mode, 'scan');
+  assert.ok(res.rows.length > 1000, `got ${res.rows.length} rows`);
+  assert.ok(res.rows.every((r) => /^https?:\/\//.test(r.link)), 'every row has a real URL');
+  assert.ok(res.rows.every((r) => r.role.trim()), 'every row has a job title');
+  const links = new Set(res.rows.map((r) => r.link));
+  assert.equal(links.size, res.rows.length, 'links are de-duplicated');
+});
+
 test('starter rules: generic keywords catch titles outside the exact list, but never override it', () => {
   const S = require('../extension/lib/starter-rules.js');
   const resumes = [
