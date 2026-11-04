@@ -148,10 +148,18 @@ async function onJobs(file) {
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
     const sheet = wb.Sheets[wb.SheetNames[0]]; // first sheet only
     const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
-    const { headers, rows, skipped, headerRow } = rowsFromAoa(aoa, JobFillJobs.hyperlinkMap(XLSX, sheet));
+    const { headers, rows, skipped, noTitle, headerRow, mode, tables } = rowsFromAoa(aoa, JobFillJobs.hyperlinkMap(XLSX, sheet));
     await send('SET_QUEUE', { headers, rows });
     const done = rows.filter((r) => r.status === 'Applied').length;
-    const notes = [`header found on row ${headerRow}`, done && `${done} already Applied (will not be reopened)`, skipped && `${skipped} rows skipped: no usable link`];
+    const where = mode === 'scan'
+      ? `scanned ${tables} table${tables === 1 ? '' : 's'} by hyperlink — no named link column needed`
+      : `header found on row ${headerRow}`;
+    const notes = [
+      where,
+      done && `${done} already Applied (will not be reopened)`,
+      skipped && `${skipped} duplicate link${skipped === 1 ? '' : 's'} skipped`,
+      noTitle && `${noTitle} link${noTitle === 1 ? '' : 's'} with no job title skipped (e.g. "view all" / "apply to all")`,
+    ];
     showErrors('jobsErrors', notes.filter(Boolean));
   } catch (err) {
     setStatus('jobsStatus', 'Not loaded.');
@@ -164,13 +172,26 @@ function renderQueue(queue) {
   $('empty').hidden = rows.length > 0;
   $('queueTable').hidden = rows.length === 0;
   setStatus('jobsStatus', rows.length ? `${rows.length} jobs loaded` : 'No jobs loaded.', rows.length > 0);
+  renderStats(rows);
 
   const body = $('queueTable').tBodies[0];
   body.replaceChildren(...rows.map((row, i) => buildRow(row, i, queue.currentIndex === i)));
 }
 
+function renderStats(rows) {
+  const strip = $('statsStrip');
+  if (!rows.length) { strip.hidden = true; return; }
+  const by = (s) => rows.filter((r) => r.status === s).length;
+  $('statTotal').textContent = rows.length;
+  $('statPending').textContent = by('Pending') + by('Opened');
+  $('statApplied').textContent = by('Applied');
+  $('statSkipped').textContent = by('Skipped') + by('Failed');
+  strip.hidden = false;
+}
+
 function buildRow(row, i, isCurrent) {
   const tr = document.createElement('tr');
+  tr.dataset.status = row.status || 'Pending';
   if (isCurrent) tr.className = 'cur';
   const cell = (child, cls) => {
     const td = document.createElement('td');
@@ -257,8 +278,18 @@ async function saveSettings() {
 
 // ---- wiring ----------------------------------------------------------------
 
-$('profileFile').onchange = (e) => onProfile(e.target.files[0]);
-$('resumeFiles').onchange = (e) => { onResumes([...e.target.files]); e.target.value = ''; };
+// show the chosen file name on the styled upload button
+function fileLabel(inputId, text) {
+  const span = $(inputId).parentElement.querySelector('span');
+  if (span) span.textContent = text;
+}
+
+$('profileFile').onchange = (e) => { const f = e.target.files[0]; if (f) fileLabel('profileFile', f.name); onProfile(f); };
+$('resumeFiles').onchange = (e) => {
+  const files = [...e.target.files];
+  if (files.length) fileLabel('resumeFiles', files.length === 1 ? files[0].name : `${files.length} resumes`);
+  onResumes(files); e.target.value = '';
+};
 $('addStarter').onclick = async () => {
   const added = JobFillStarterRules.buildStarterRules(resumeState.resumes, resumeState.rules, resumeState.defaultId);
   resumeState.rules.push(...added);
@@ -269,7 +300,7 @@ $('addRule').onclick = () => {
   resumeState.rules.push({ keywords: '', resumeId: resumeState.resumes[0].id });
   saveResumes();
 };
-$('jobsFile').onchange = (e) => onJobs(e.target.files[0]);
+$('jobsFile').onchange = (e) => { const f = e.target.files[0]; if (f) fileLabel('jobsFile', f.name); onJobs(f); };
 $('start').onclick = () => send('START');
 $('pause').onclick = () => send('PAUSE');
 $('exportXlsx').onclick = () => exportAs('xlsx');
