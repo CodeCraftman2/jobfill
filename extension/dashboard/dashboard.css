@@ -134,6 +134,18 @@ tbody tr[data-status="Opened"] td:first-child { box-shadow: inset 3px 0 0 var(--
 tbody tr[data-status="Skipped"] td:first-child { box-shadow: inset 3px 0 0 var(--muted); }
 tbody tr[data-status="Failed"] td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 
+/* resumes & categories */
+.subh { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin: 20px 0 8px; display: flex; align-items: center; gap: 10px; }
+.catcard { background: var(--panel-2); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.cathead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.catname { flex: 1 1 200px; font: inherit; font-weight: 700; background: var(--panel); border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; padding: 7px 10px; }
+.catuse { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.catuse select { background: var(--panel); }
+.catdel { border-color: var(--bd); color: #ff8080; }
+.catdel:hover { border-color: var(--bad); background: rgba(239,68,68,.12); }
+.cattitles { width: 100%; font: inherit; font-size: 13px; resize: vertical; background: var(--panel); border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; padding: 8px 10px; line-height: 1.5; }
+.cattitles:focus { outline: 2px solid rgba(255,90,31,.4); }
+
 /* mapping / learned spacing */
 .mapping table, .learned table { margin: 10px 0; }
 .mapping input[type=text], .mapping select { font: inherit; width: 100%; min-width: 140px; background: var(--panel-2); border: 1px solid var(--bd); color: var(--fg); border-radius: 7px; padding: 5px 8px; }
