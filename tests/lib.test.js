@@ -231,6 +231,29 @@ test('jobs: the real tracker workbook imports (skipped when the file is absent)'
   assert.ok(rows.every((r) => /^https?:\/\//.test(r.link)), 'every row has a real URL, not "Open job page"');
 });
 
+test('categories: default categories map to resumes by kind, fall back to default, and de-duplicate', () => {
+  const C = require('../extension/lib/starter-categories.js');
+  const resumes = [
+    { id: 't', label: 'Tech_Resume', name: 'Tech_Resume.pdf' },
+    { id: 's', label: 'Sales_Resume', name: 'Sales_Resume.pdf' },
+  ];
+  const cats = C.buildStarterCategories(resumes, [], 't');
+  assert.equal(cats.length, C.CATEGORIES.length);
+  const byName = Object.fromEntries(cats.map((c) => [c.category, c.resumeId]));
+  assert.equal(byName['Technical / IT'], 't');
+  assert.equal(byName['Sales & Business Development'], 's');
+  assert.equal(byName['BPO / Customer Support'], 't'); // no BPO resume -> default
+  assert.equal(byName['Design'], 't'); // no design resume -> default
+  assert.ok(cats.every((c) => c.category && c.keywords && c.resumeId));
+  // each category is a usable mapping rule (keywords + resumeId), matched by the normal picker
+  assert.equal(R.pickResume({ role: 'Backend Developer' }, { resumes, rules: cats, defaultId: 't' }).resume.id, 't');
+  assert.equal(R.pickResume({ role: 'Inside Sales Executive' }, { resumes, rules: cats, defaultId: 't' }).resume.id, 's');
+  // clicking "load defaults" again adds nothing (names already present)
+  assert.equal(C.buildStarterCategories(resumes, cats, 't').length, 0);
+  // with one resume everything maps to it
+  assert.ok(C.buildStarterCategories([resumes[0]], [], 't').every((c) => c.resumeId === 't'));
+});
+
 test('jobs: hostLabel turns a link host into a short company name', () => {
   assert.equal(J.hostLabel('https://jobs.micro1.ai/post/abc'), 'Micro1');
   assert.equal(J.hostLabel('https://sme.careers/apply?x=1'), 'Sme');

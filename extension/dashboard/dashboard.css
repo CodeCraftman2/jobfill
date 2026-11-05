@@ -134,6 +134,18 @@ tbody tr[data-status="Opened"] td:first-child { box-shadow: inset 3px 0 0 var(--
 tbody tr[data-status="Skipped"] td:first-child { box-shadow: inset 3px 0 0 var(--muted); }
 tbody tr[data-status="Failed"] td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 
+/* resumes & categories */
+.subh { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin: 20px 0 8px; display: flex; align-items: center; gap: 10px; }
+.catcard { background: var(--panel-2); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.cathead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.catname { flex: 1 1 200px; font: inherit; font-weight: 700; background: var(--panel); border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; padding: 7px 10px; }
+.catuse { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.catuse select { background: var(--panel); }
+.catdel { border-color: var(--bd); color: #ff8080; }
+.catdel:hover { border-color: var(--bad); background: rgba(239,68,68,.12); }
+.cattitles { width: 100%; font: inherit; font-size: 13px; resize: vertical; background: var(--panel); border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; padding: 8px 10px; line-height: 1.5; }
+.cattitles:focus { outline: 2px solid rgba(255,90,31,.4); }
+
 /* mapping / learned spacing */
 .mapping table, .learned table { margin: 10px 0; }
 .mapping input[type=text], .mapping select { font: inherit; width: 100%; min-width: 140px; background: var(--panel-2); border: 1px solid var(--bd); color: var(--fg); border-radius: 7px; padding: 5px 8px; }
@@ -149,6 +161,49 @@ tbody tr[data-status="Failed"] td:first-child { box-shadow: inset 3px 0 0 var(--
 .settings input[type=text], .settings input[type=password] { font: inherit; width: 280px; max-width: 100%; background: var(--panel-2); border: 1px solid var(--bd); color: var(--fg); border-radius: 7px; padding: 6px 9px; }
 
 .foot { color: var(--muted); font-size: 12.5px; text-align: center; margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--bd-soft); }
+
+/* file button small variant + profile buttons row */
+.file.small span { padding: 8px 12px; font-size: 13px; }
+
+/* ---- profile editor drawer ---- */
+.pe-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 50; display: flex; justify-content: flex-end; }
+.pe-overlay.pe-show { opacity: 1; pointer-events: auto; }
+.pe-drawer { width: min(560px, 100%); height: 100%; background: var(--panel); border-left: 1px solid var(--bd); display: flex; flex-direction: column; transform: translateX(100%); transition: transform .25s ease; box-shadow: -20px 0 60px rgba(0,0,0,.4); }
+.pe-overlay.pe-show .pe-drawer { transform: translateX(0); }
+.pe-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 6px; }
+.pe-head h2 { margin: 0; font-size: 20px; }
+.pe-close { font-size: 22px; line-height: 1; padding: 2px 10px; background: transparent; border: none; color: var(--muted); }
+.pe-close:hover { color: var(--fg); background: transparent; }
+.pe-sub { color: var(--muted); font-size: 13px; margin: 0 22px 8px; }
+.pe-body { overflow-y: auto; padding: 8px 22px 16px; flex: 1; }
+.pe-section { padding: 14px 0; border-top: 1px solid var(--bd-soft); }
+.pe-section:first-child { border-top: none; }
+.pe-section h3 { margin: 0 0 2px; font-size: 14px; }
+.pe-desc { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
+.pe-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.pe-label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.pe-hint { font-size: 11.5px; color: var(--muted); }
+.pe-field input, .pe-field select, .pe-field textarea { font: inherit; background: var(--panel-2); border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; padding: 8px 10px; width: 100%; }
+.pe-field textarea { resize: vertical; }
+.pe-field input:focus, .pe-field select:focus, .pe-field textarea:focus { outline: 2px solid rgba(255,90,31,.4); }
+.pe-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pe-chips { display: flex; flex-wrap: wrap; gap: 6px; background: var(--panel-2); border: 1px solid var(--bd); border-radius: 8px; padding: 7px 8px; }
+.pe-chips input { flex: 1 1 140px; min-width: 120px; background: transparent; border: none; color: var(--fg); font: inherit; padding: 4px; outline: none; }
+.pe-chip { display: inline-flex; align-items: center; gap: 5px; background: rgba(255,90,31,.14); color: var(--accent-soft); border: 1px solid rgba(255,90,31,.3); border-radius: 999px; padding: 3px 6px 3px 10px; font-size: 12.5px; }
+.pe-chipx { background: transparent; border: none; color: var(--accent-soft); font-size: 14px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.pe-chipx:hover { color: #fff; background: transparent; }
+.pe-history { display: flex; flex-direction: column; gap: 10px; }
+.pe-hcard { background: var(--panel-2); border: 1px solid var(--bd); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.pe-hcard input, .pe-hcard select { font: inherit; background: var(--panel); border: 1px solid var(--bd); color: var(--fg); border-radius: 7px; padding: 6px 9px; }
+.pe-hcard .pe-row { grid-template-columns: 1fr 1fr auto auto; align-items: center; }
+.pe-add { margin-top: 2px; align-self: flex-start; }
+.pe-del { color: #ff8080; border-color: var(--bd); }
+.pe-del:hover { border-color: var(--bad); background: rgba(239,68,68,.12); }
+.pe-foot { border-top: 1px solid var(--bd); padding: 12px 22px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+.pe-footbtns { display: flex; gap: 8px; justify-content: flex-end; }
+.pe-errs { color: #ff8080; font-size: 12.5px; display: none; }
+.pe-errs.show { display: block; }
+@media (max-width: 520px) { .pe-row { grid-template-columns: 1fr; } .pe-hcard .pe-row { grid-template-columns: 1fr 1fr; } }
 
 @media (max-width: 640px) {
   .hero h1 { letter-spacing: -1px; }
