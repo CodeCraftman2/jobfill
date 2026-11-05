@@ -31,7 +31,11 @@
       <div class="chip">1</div>
       <h2>Your profile</h2>
       <p class="hint">A <code>profile.json</code> with your details, standard answers and rules.</p>
-      <label class="file"><input type="file" id="profileFile" accept=".json,application/json"><span>Choose profile.json</span></label>
+      <div class="btnrow">
+        <button id="editProfile" class="primary" type="button">✏️ Edit my details</button>
+        <label class="file small"><input type="file" id="profileFile" accept=".json,application/json"><span>Import JSON</span></label>
+        <button id="downloadProfile" type="button">Download .json</button>
+      </div>
       <div id="profileStatus" class="status"></div>
       <ul id="profileErrors" class="errors"></ul>
     </div>
@@ -53,19 +57,21 @@
   </section>
 
   <section class="card mapping">
-    <h2>Resume mapping</h2>
-    <p class="hint">Each job's <code>role</code> (or a title / position / category column, else the words in the link) is checked against the rules top to bottom. The first match picks the resume. A <code>resume</code> column in the sheet overrides this for that row.</p>
+    <h2>Resumes &amp; categories</h2>
+    <p class="hint">Upload one or more resumes, then sort job titles into <b>categories</b> and choose which resume each category uses. When a job's title matches a category, that resume is attached. Order matters — the first category that matches wins. A <code>resume</code> column in the sheet overrides everything for that row.</p>
+
+    <h3 class="subh">Your resumes <span class="tag">add as many as you like</span></h3>
+    <p id="noResumes" class="hint">No resumes yet — pick one or more PDFs in step 2 above (you can select several at once, or add more later).</p>
     <table id="resumeTable">
       <thead><tr><th>Label</th><th>File</th><th>Size</th><th>Default</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
-    <table id="ruleTable">
-      <thead><tr><th>If the role contains (comma separated)</th><th>Use resume</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table>
+
+    <h3 class="subh">Categories</h3>
+    <div id="categoryList"></div>
     <div class="btnrow">
-      <button id="addRule">+ Add rule</button>
-      <button id="addStarter" title="Adds rules for 57 common job titles plus generic sales and technical keywords">+ Add starter rules (57 titles + keywords)</button>
+      <button id="addCategory">+ Add category</button>
+      <button id="loadDefaults" title="Adds Technical, Sales, BPO, Design, Operations, Marketing and Data categories, each pre-filled with common job titles">Load default categories</button>
     </div>
     <div id="starterStatus" class="status"></div>
   </section>
@@ -125,6 +131,8 @@
   <script src="../lib/matcher.js"></script>
   <script src="../lib/resumes.js"></script>
   <script src="../lib/starter-rules.js"></script>
+  <script src="../lib/starter-categories.js"></script>
   <script src="dashboard.js"></script>
+  <script src="profile-editor.js"></script>
 </body>
 </html>

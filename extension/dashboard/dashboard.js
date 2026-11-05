@@ -108,6 +108,7 @@ function renderResumes(data) {
   const { resumes, rules } = resumeState;
   setStatus('resumeStatus', resumes.length ? `${resumes.length} resume(s) loaded` : 'No resumes loaded.', resumes.length > 0);
 
+  $('noResumes').hidden = resumes.length > 0;
   $('resumeTable').hidden = !resumes.length;
   $('resumeTable').tBodies[0].replaceChildren(...resumes.map((r) => {
     const label = Object.assign(document.createElement('input'), { type: 'text', value: r.label });
@@ -124,19 +125,61 @@ function renderResumes(data) {
     return tableRow(label, r.name, kb(r) + ' KB', def, del);
   }));
 
-  $('ruleTable').hidden = !rules.length;
-  $('ruleTable').tBodies[0].replaceChildren(...rules.map((rule, i) => {
-    const kw = Object.assign(document.createElement('input'), { type: 'text', value: rule.keywords, placeholder: 'sales, business development' });
-    kw.onchange = () => { rule.keywords = kw.value; saveResumes(); };
-    const sel = document.createElement('select');
-    for (const r of resumes) sel.add(new Option(r.label, r.id, false, r.id === rule.resumeId));
-    sel.onchange = () => { rule.resumeId = sel.value; saveResumes(); };
-    const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
-    del.onclick = () => { rules.splice(i, 1); saveResumes(); };
-    return tableRow(kw, sel, del);
-  }));
-  $('addRule').disabled = !resumes.length;
-  $('addStarter').disabled = !resumes.length;
+  renderCategories();
+}
+
+// ---- resume categories -----------------------------------------------------
+// Each "category" is one mapping rule: { category (name), keywords (titles), resumeId }.
+
+function renderCategories() {
+  const { resumes, rules } = resumeState;
+  const list = $('categoryList');
+  $('addCategory').disabled = !resumes.length;
+  $('loadDefaults').disabled = !resumes.length;
+
+  if (!resumes.length) {
+    list.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Add a resume first, then create categories here.' }));
+    return;
+  }
+  if (!rules.length) {
+    list.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No categories yet. Click "Load default categories" for a ready-made set (Technical, Sales, BPO, Design…), or "+ Add category" to make your own.' }));
+    return;
+  }
+  list.replaceChildren(...rules.map((rule, i) => categoryCard(rule, i)));
+}
+
+function categoryCard(rule, i) {
+  const { resumes } = resumeState;
+  const card = document.createElement('div');
+  card.className = 'catcard';
+
+  const head = document.createElement('div');
+  head.className = 'cathead';
+
+  const name = Object.assign(document.createElement('input'), { type: 'text', className: 'catname', value: rule.category || '', placeholder: 'Category name, e.g. Technical' });
+  name.onchange = () => { rule.category = name.value.trim(); saveResumes(); };
+
+  const useWrap = document.createElement('label');
+  useWrap.className = 'catuse';
+  useWrap.append('Use resume: ');
+  const sel = document.createElement('select');
+  for (const r of resumes) sel.add(new Option(r.label, r.id, false, r.id === rule.resumeId));
+  sel.onchange = () => { rule.resumeId = sel.value; saveResumes(); };
+  useWrap.append(sel);
+
+  const del = Object.assign(document.createElement('button'), { textContent: 'Delete', className: 'catdel' });
+  del.onclick = () => { resumeState.rules.splice(i, 1); saveResumes(); };
+
+  head.append(name, useWrap, del);
+
+  const titles = Object.assign(document.createElement('textarea'), {
+    className: 'cattitles', rows: 2, value: rule.keywords || '',
+    placeholder: 'Job titles for this category, comma-separated — e.g. Software Engineer, Backend Developer, QA Engineer',
+  });
+  titles.onchange = () => { rule.keywords = titles.value; saveResumes(); };
+
+  card.append(head, titles);
+  return card;
 }
 
 // ---- jobs ------------------------------------------------------------------
@@ -290,14 +333,14 @@ $('resumeFiles').onchange = (e) => {
   if (files.length) fileLabel('resumeFiles', files.length === 1 ? files[0].name : `${files.length} resumes`);
   onResumes(files); e.target.value = '';
 };
-$('addStarter').onclick = async () => {
-  const added = JobFillStarterRules.buildStarterRules(resumeState.resumes, resumeState.rules, resumeState.defaultId);
+$('loadDefaults').onclick = async () => {
+  const added = JobFillStarterCategories.buildStarterCategories(resumeState.resumes, resumeState.rules, resumeState.defaultId);
   resumeState.rules.push(...added);
   await saveResumes();
-  setStatus('starterStatus', added.length ? `Added ${added.length} rules at the bottom of the list. Check each one's resume.` : 'Starter rules are already in the list.', true);
+  setStatus('starterStatus', added.length ? `Added ${added.length} categories. Check the resume on each, and edit the titles to fit you.` : 'Those default categories are already in your list.', true);
 };
-$('addRule').onclick = () => {
-  resumeState.rules.push({ keywords: '', resumeId: resumeState.resumes[0].id });
+$('addCategory').onclick = () => {
+  resumeState.rules.push({ category: '', keywords: '', resumeId: resumeState.defaultId || resumeState.resumes[0].id });
   saveResumes();
 };
 $('jobsFile').onchange = (e) => { const f = e.target.files[0]; if (f) fileLabel('jobsFile', f.name); onJobs(f); };
