@@ -31,7 +31,11 @@
       <div class="chip">1</div>
       <h2>Your profile</h2>
       <p class="hint">A <code>profile.json</code> with your details, standard answers and rules.</p>
-      <label class="file"><input type="file" id="profileFile" accept=".json,application/json"><span>Choose profile.json</span></label>
+      <div class="btnrow">
+        <button id="editProfile" class="primary" type="button">✏️ Edit my details</button>
+        <label class="file small"><input type="file" id="profileFile" accept=".json,application/json"><span>Import JSON</span></label>
+        <button id="downloadProfile" type="button">Download .json</button>
+      </div>
       <div id="profileStatus" class="status"></div>
       <ul id="profileErrors" class="errors"></ul>
     </div>
@@ -129,5 +133,6 @@
   <script src="../lib/starter-rules.js"></script>
   <script src="../lib/starter-categories.js"></script>
   <script src="dashboard.js"></script>
+  <script src="profile-editor.js"></script>
 </body>
 </html>
