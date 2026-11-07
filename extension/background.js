@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   fuzzyResume: true, // match similar job titles to a resume (offline)
   geminiResume: false, // let Gemini pick a resume when nothing else matches
   geminiPlan: false, // let Gemini suggest answers for fields the extension could not fill
+  autoFillOnOpen: true, // fill any job application form the moment you open it, like a password manager
 };
 const MAX_LEARNED = 500;
 const EMPTY_QUEUE = { headers: [], rows: [], currentIndex: -1, activeTabId: null, running: false };
@@ -283,6 +284,14 @@ const handlers = {
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
   GEMINI: (msg) => askGemini(msg.prompt, !!msg.json, msg.resume),
+  // The ambient (auto-fill-on-open) content script asks whether this tab is the one the queue is
+  // driving. If it is, the auto script stands down and lets the queue fill it (no double-fill).
+  async IS_QUEUE_TAB(_msg, sender) {
+    const queue = await getQueue();
+    const row = queue.rows[queue.currentIndex];
+    const isQueueTab = !!(sender && sender.tab && queue.activeTabId === sender.tab.id && row && row.status === 'Opened');
+    return { queue: isQueueTab };
+  },
   async LEARN(msg) {
     // Upsert by normalised question so the same question keeps one (latest) answer.
     const { learned = [] } = await chrome.storage.local.get('learned');

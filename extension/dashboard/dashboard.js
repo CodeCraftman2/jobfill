@@ -5,7 +5,7 @@ const { validateProfile } = JobFillSchema;
 const { STATUSES, rowsFromAoa, aoaFromQueue, exportName } = JobFillJobs;
 
 const MAX_RESUME_BYTES = 2 * 1024 * 1024;
-const SETTING_DEFAULTS = { overwrite: false, sameTab: false, geminiEnabled: false, geminiKey: '', geminiModel: 'gemini-2.0-flash', learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiResume: false, geminiPlan: false };
+const SETTING_DEFAULTS = { autoFillOnOpen: true, overwrite: false, sameTab: false, geminiEnabled: false, geminiKey: '', geminiModel: 'gemini-2.0-flash', learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiResume: false, geminiPlan: false };
 
 const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
 
@@ -297,7 +297,7 @@ function renderLearned(list) {
 
 // ---- settings --------------------------------------------------------------
 
-const SETTING_FIELDS = ['overwrite', 'sameTab', 'learnPrompt', 'learnAuto', 'fuzzyResume', 'geminiEnabled', 'geminiResume', 'geminiPlan', 'geminiKey', 'geminiModel'];
+const SETTING_FIELDS = ['autoFillOnOpen', 'overwrite', 'sameTab', 'learnPrompt', 'learnAuto', 'fuzzyResume', 'geminiEnabled', 'geminiResume', 'geminiPlan', 'geminiKey', 'geminiModel'];
 
 function renderSettings(settings) {
   const s = { ...SETTING_DEFAULTS, ...(settings || {}) };
