@@ -590,6 +590,13 @@
     };
     panelRoot.getElementById('skip').onclick = () => { send('SKIP', { reason: 'Skipped by user' }); done('Skipped'); };
     panelRoot.getElementById('fail').onclick = () => { send('FAIL', { reason: 'Marked failed by user' }); done('Marked Failed'); };
+    // Ambient auto-fill has no sheet queue: hide the queue controls, keep a local "Fill again".
+    if (ctx && ctx.auto) {
+      for (const id of ['next', 'skip', 'fail']) { const b = panelRoot.getElementById(id); if (b) b.style.display = 'none'; }
+      const r = panelRoot.getElementById('refill');
+      r.textContent = 'Fill again';
+      r.onclick = () => runPass();
+    }
     document.documentElement.appendChild(host);
   }
 
@@ -736,8 +743,9 @@
     if (!panelRoot || !ctx) return;
     const agg = aggregate();
     const where = [ctx.row.company, ctx.row.role].filter(Boolean).join(' · ');
-    panelRoot.getElementById('where').textContent =
-      `Row ${ctx.rowIndex + 1} of ${ctx.total}` + (where ? ' · ' + where : '');
+    panelRoot.getElementById('where').textContent = ctx.auto
+      ? (where || 'Autofilled this page')
+      : `Row ${ctx.rowIndex + 1} of ${ctx.total}` + (where ? ' · ' + where : '');
     panelRoot.getElementById('stat').innerHTML =
       `Filled ${agg.filled} / ${agg.total} fields · <span class="attn">${agg.needsAttention.length} need attention</span>`;
     const empty = panelRoot.getElementById('empty');
@@ -754,7 +762,8 @@
     if (IS_TOP) {
       frameResults.set(FRAME_ID, result);
       renderPanel();
-      chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
+      // FILL_RESULT writes the queue row's notes; ambient auto-fill has no queue row, so skip it.
+      if (!(ctx && ctx.auto)) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
     } else if (result.total > 0) {
       chrome.runtime.sendMessage({ type: 'FRAME_RESULT', frame: FRAME_ID, ...result });
     }
@@ -856,7 +865,79 @@
     } else if (msg.type === 'FRAME_RESULT' && IS_TOP) {
       frameResults.set(msg.frame, { filled: msg.filled, total: msg.total, needsAttention: msg.needsAttention, ai: msg.ai || [] });
       renderPanel();
-      chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
+      if (!(ctx && ctx.auto)) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
     }
   });
+
+  // ---- ambient auto-fill: fill a job application the moment the page opens ----
+  // Runs from the declared content script on every page. It fills from your stored profile just
+  // like a password manager, without needing the sheet queue. It stays silent unless the page
+  // looks like a real application form, and stands down on the tab the sheet queue is driving.
+
+  const ATS = /greenhouse|lever\.co|myworkday|workday|ashbyhq|icims|workable|smartrecruiters|bamboohr|jobvite|recruitee|zohorecruit|teamtailor|breezy|docs\.google\.com\/forms|naukri|indeed|linkedin\.com\/jobs|wellfound|internshala|freshteam|darwinbox|keka|phenom|successfactors|taleo/i;
+  const AUTO_DEFAULTS = { overwrite: false, learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiEnabled: false, geminiPlan: false, autoFillOnOpen: true };
+
+  const pageRole = () => {
+    const h = document.querySelector('h1');
+    return clean((h && h.textContent) || document.title || '').slice(0, 140);
+  };
+  const pageCompany = () => {
+    try { return location.hostname.replace(/^www\./, '').split('.')[0]; } catch { return ''; }
+  };
+
+  async function msgBg(m) {
+    try { return await chrome.runtime.sendMessage(m); } catch { return null; }
+  }
+
+  async function autoInit() {
+    if (ctx) return; // a queue FILL already took this tab over
+    let data;
+    try { data = await chrome.storage.local.get(['profile', 'settings', 'resumes', 'resume', 'resumeRules', 'defaultResumeId', 'learned']); }
+    catch { return; }
+    if (!data.profile) return; // nothing to fill from yet
+    const settings = { ...AUTO_DEFAULTS, ...(data.settings || {}) };
+    if (settings.autoFillOnOpen === false) return;
+
+    adapter = globalThis.JobFillAdapters ? globalThis.JobFillAdapters.detect(location.href) : adapter;
+
+    // Only act on something that looks like a job application: enough fields we can actually
+    // answer from the profile, or a known applicant-tracking / job site. Decided before any
+    // messaging so ordinary pages bail out with no background round-trip.
+    const probe = { profile: data.profile, row: {}, headers: [], learned: data.learned || [] };
+    const answerable = collectFields(document)
+      .filter((f) => ['text', 'textarea', 'select', 'radio', 'combobox', 'checkboxgroup'].includes(f.type) && M.resolve(f, probe)).length;
+    const isAts = ATS.test(location.href);
+    if (!isAts && answerable < 3) return; // generic page: need a few answerable fields
+    if (isAts && answerable < 1) return; // ATS page before its form has loaded: the observer will catch it later
+
+    const q = await msgBg({ type: 'IS_QUEUE_TAB' });
+    if (q && q.ok && q.result && q.result.queue) return; // the sheet queue is driving this tab
+    if (ctx) return; // a FILL arrived while we were asking
+
+    const resumes = globalThis.JobFillResumes ? globalThis.JobFillResumes.withLegacy(data) : [];
+    const row = { role: pageRole(), company: pageCompany(), link: location.href };
+    let resume = null;
+    if (resumes.length && globalThis.JobFillResumes) {
+      const pick = globalThis.JobFillResumes.pickResume(row, { resumes, rules: data.resumeRules || [], defaultId: data.defaultResumeId, fuzzy: settings.fuzzyResume });
+      resume = (pick && pick.resume) || null;
+    }
+    ctx = {
+      profile: data.profile,
+      row,
+      headers: [],
+      settings: { ...settings, geminiKey: undefined, geminiHasKey: !!(data.settings && data.settings.geminiKey) },
+      resume,
+      learned: data.learned || [],
+      rowIndex: 0,
+      total: 1,
+      auto: true,
+    };
+    prefillDone = false;
+    refillCount = 0;
+    planCalls = 0;
+    runPass().then(startObserver);
+  }
+
+  // Give the page a moment to settle, then try (top frame and each sub-frame independently).
+  setTimeout(() => { autoInit().catch(() => {}); }, 400);
 })();
