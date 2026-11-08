@@ -338,6 +338,20 @@ const handlers = {
 
 const UNLOCKED = new Set(['GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
 
+// ---- keyboard macros -------------------------------------------------------
+// Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue
+// without opening the popup — like a keyboard macro for applying.
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    const run = {
+      scan_fill: () => handlers.SCAN_FILL_ACTIVE(),
+      applied_next: () => withLock(() => finishCurrent('Applied', '')),
+      skip_job: () => withLock(() => finishCurrent('Failed', 'Did not apply (skipped)')),
+    }[command];
+    if (run) run().catch((e) => log('command', command, e));
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = handlers[msg && msg.type];
   if (!handler) return false;

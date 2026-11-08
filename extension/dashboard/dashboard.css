@@ -160,6 +160,12 @@ tbody tr[data-status="Failed"] td:first-child { box-shadow: inset 3px 0 0 var(--
 .setline label { display: inline-flex; align-items: center; gap: 8px; }
 .settings input[type=text], .settings input[type=password] { font: inherit; width: 280px; max-width: 100%; background: var(--panel-2); border: 1px solid var(--bd); color: var(--fg); border-radius: 7px; padding: 6px 9px; }
 
+/* keyboard shortcuts */
+.keys { width: auto; margin: 10px 0; border-collapse: separate; border-spacing: 0 6px; }
+.keys td { border: none; padding: 2px 16px 2px 0; vertical-align: middle; }
+.keys td:first-child { white-space: nowrap; }
+kbd { font: 600 12px ui-monospace, monospace; background: var(--panel-2); border: 1px solid var(--bd); border-bottom-width: 2px; border-radius: 6px; padding: 2px 7px; color: var(--fg); }
+
 .foot { color: var(--muted); font-size: 12.5px; text-align: center; margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--bd-soft); }
 
 /* file button small variant + profile buttons row */
