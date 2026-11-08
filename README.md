@@ -1,6 +1,9 @@
 # JobFill
 
-A free, zero-hosting Chrome extension (Manifest V3). It reads job links from a CSV/Excel sheet, opens each one, fills the application form from your `profile.json`, and waits for **you** to review and click Submit. It then records the result back in the sheet.
+A free, zero-hosting Chrome extension (Manifest V3) that fills job application forms from your profile. It works two ways:
+
+1. **Autofill on open** (like a password manager): the moment you land on a job application on any site, JobFill fills what it can from your profile and learned answers — no sheet needed. It stays silent on pages that aren't applications, and you always click Submit. Toggle it in **Settings → "Autofill job forms the moment I open them"**.
+2. **Sheet queue**: load a CSV/Excel sheet of job links, and JobFill opens each one, fills it, waits for you to review and Submit, then records the result back in the sheet.
 
 - No server, no database, no build step, no paid services.
 - It never clicks Submit/Apply and never touches CAPTCHAs.

@@ -6,22 +6,31 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>JobFill</h1>
-  <div id="where" class="where">No queue loaded</div>
-  <div id="counts" class="counts"></div>
-  <div class="row">
-    <button id="start" class="primary">Start</button>
-    <button id="pause">Pause</button>
+  <div class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill</div>
+    <button id="dash" class="ghost" title="Open the full dashboard">Dashboard</button>
   </div>
-  <div class="row">
-    <button id="next">Applied → Next</button>
-    <button id="skip">Skip</button>
+
+  <button id="scanfill" class="primary big" title="Fill the job application on this page">⚡ Scan &amp; Fill</button>
+  <div id="scanmsg" class="hint">Fills this page from your profile · hotkey <b>Alt+Shift+F</b></div>
+
+  <div class="card">
+    <div class="qhead">Sheet queue</div>
+    <div id="where" class="where">No sheet loaded</div>
+    <div id="progwrap" class="progwrap" hidden><span id="progApplied" class="seg ok"></span><span id="progFailed" class="seg bad"></span></div>
+    <div id="chips" class="chips"></div>
+
+    <div class="row">
+      <button id="toggle" class="primary" title="Start / pause working through the sheet">Start</button>
+      <button id="next" title="Mark this job Applied and open the next">✓ Applied</button>
+    </div>
+    <div class="row">
+      <button id="skip" title="Couldn’t apply — mark as failed and move on">Skip</button>
+      <button id="fail" class="warn" title="Mark this job failed">Fail</button>
+      <input id="reason" placeholder="fail reason">
+    </div>
   </div>
-  <div class="row">
-    <input id="reason" placeholder="Fail reason (optional)">
-    <button id="fail" class="warn">Fail</button>
-  </div>
-  <button id="dash" class="link">Open dashboard</button>
+
   <div id="msg" class="msg"></div>
   <script src="popup.js"></script>
 </body>
