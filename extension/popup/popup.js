@@ -23,6 +23,17 @@ $('scanfill').onclick = async () => {
 
 // ---- sheet queue -----------------------------------------------------------
 
+function chip(kind, label, n) {
+  const c = document.createElement('span');
+  c.className = 'chip';
+  const d = document.createElement('span');
+  d.className = 'dot ' + kind;
+  const b = document.createElement('b');
+  b.textContent = n;
+  c.append(d, document.createTextNode(label + ' '), b);
+  return c;
+}
+
 async function render() {
   const { queue } = await chrome.storage.local.get('queue');
   const rows = (queue && queue.rows) || [];
@@ -30,19 +41,29 @@ async function render() {
   $('toggle').textContent = running ? 'Pause' : 'Start';
   $('toggle').classList.toggle('primary', !running);
 
+  const chips = $('chips');
+  chips.replaceChildren();
   if (!rows.length) {
     $('where').textContent = 'No job sheet loaded';
-    $('counts').textContent = 'Optional — load a CSV/Excel of job links in the dashboard to apply through a list.';
+    $('progwrap').hidden = true;
+    chips.append(Object.assign(document.createElement('span'), { className: 'hint', textContent: 'Optional — load a CSV/Excel of links in the dashboard to apply through a list.' }));
     return;
   }
   const cur = rows[queue.currentIndex];
   $('where').textContent = cur
     ? `Row ${queue.currentIndex + 1} of ${rows.length} · ${[cur.company, cur.role].filter(Boolean).join(' · ') || cur.link}`
     : `${rows.length} rows · ${running ? 'running' : 'idle'}`;
+
   const count = (s) => rows.filter((r) => (r.status || 'Pending') === s).length;
-  $('counts').textContent =
-    `Applied ${count('Applied')} · Pending ${count('Pending')} · Skipped ${count('Skipped')} · Failed ${count('Failed')}` +
-    (running ? ' · running' : ' · paused');
+  const applied = count('Applied'), failed = count('Failed'), pending = count('Pending') + count('Opened');
+  $('progwrap').hidden = false;
+  $('progApplied').style.width = (100 * applied / rows.length) + '%';
+  $('progFailed').style.width = (100 * failed / rows.length) + '%';
+  chips.append(
+    chip('ok', 'Applied', applied),
+    chip('amber', 'Pending', pending),
+    chip('bad', 'Failed', failed),
+  );
 }
 
 $('toggle').onclick = async () => {
