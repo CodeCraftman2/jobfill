@@ -95,19 +95,19 @@ test('existing values are kept unless overwrite is on', async () => {
   assert.equal(over.doc.getElementById('fn').value, 'Yagya');
 });
 
-test('floating panel shows counts and its buttons message the background', async () => {
+test('floating panel: nav label and buttons message the background', async () => {
   const { doc, sent } = await loadAndFill();
   const root = doc.getElementById('jobfill-panel').shadowRoot;
-  assert.match(root.getElementById('stat').textContent, /Filled \d+ \/ \d+ fields/);
-  root.getElementById('next').click();
-  assert.ok(!sent.some((m) => m.type === 'NEXT'), 'first click only arms the button');
-  assert.match(root.getElementById('next').textContent, /Confirm/);
-  root.getElementById('next').click();
+  assert.match(root.getElementById('where').textContent, /^#\d+\/\d+/); // e.g. "#1/5 · ..."
+  root.getElementById('applied').click();
   root.getElementById('skip').click();
   root.getElementById('fail').click();
-  root.getElementById('refill').click();
+  root.getElementById('prev').click();
+  root.getElementById('next2').click();
   const types = sent.map((m) => m.type);
-  for (const t of ['NEXT', 'SKIP', 'FAIL', 'REFILL']) assert.ok(types.includes(t), t);
+  for (const t of ['NEXT', 'SKIP', 'FAIL', 'GO']) assert.ok(types.includes(t), t);
+  // the ‹ › arrows carry a direction
+  assert.deepEqual(sent.filter((m) => m.type === 'GO').map((m) => m.delta).sort(), [-1, 1]);
 });
 
 test('a throwing field does not stop the others (graceful failure)', async () => {
