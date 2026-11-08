@@ -8,6 +8,9 @@ const DEBUG = false;
 const log = (...args) => DEBUG && console.log('[JobFill]', ...args);
 
 const CONTENT_FILES = ['lib/matcher.js', 'content/adapters.js', 'content/filler.js'];
+// Full set (incl. resumes.js) injected on demand when "Scan & fill this page" runs on a tab the
+// declared content script somehow isn't on.
+const FORCE_FILES = ['lib/matcher.js', 'content/adapters.js', 'lib/resumes.js', 'content/filler.js'];
 const DEFAULT_SETTINGS = {
   overwrite: false,
   sameTab: false,
@@ -19,6 +22,7 @@ const DEFAULT_SETTINGS = {
   fuzzyResume: true, // match similar job titles to a resume (offline)
   geminiResume: false, // let Gemini pick a resume when nothing else matches
   geminiPlan: false, // let Gemini suggest answers for fields the extension could not fill
+  autoFillOnOpen: true, // fill any job application form the moment you open it, like a password manager
 };
 const MAX_LEARNED = 500;
 const EMPTY_QUEUE = { headers: [], rows: [], currentIndex: -1, activeTabId: null, running: false };
@@ -252,7 +256,8 @@ const handlers = {
     await saveQueue(queue);
   },
   NEXT: (msg) => finishCurrent('Applied', msg.notes),
-  SKIP: (msg) => finishCurrent('Skipped', msg.reason),
+  // Skipping a job means it was not applied to: record it as Failed so it shows up as "failed to apply".
+  SKIP: (msg) => finishCurrent('Failed', msg.reason || 'Did not apply (skipped)'),
   FAIL: (msg) => finishCurrent('Failed', msg.reason),
   async REFILL() {
     const queue = await getQueue();
@@ -283,6 +288,33 @@ const handlers = {
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
   GEMINI: (msg) => askGemini(msg.prompt, !!msg.json, msg.resume),
+  // The ambient (auto-fill-on-open) content script asks whether this tab is the one the queue is
+  // driving. If it is, the auto script stands down and lets the queue fill it (no double-fill).
+  // "Scan & fill this page" from the popup: fill the active tab on demand, whatever page it is.
+  async SCAN_FILL_ACTIVE() {
+    const { profile } = await chrome.storage.local.get('profile');
+    if (!profile) throw new Error('No profile yet — open the dashboard and add your details first.');
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || tab.id == null) throw new Error('No active tab.');
+    if (/^(chrome|edge|brave|about|chrome-extension|edge-extension|view-source|devtools):/i.test(tab.url || '') ||
+        /^https:\/\/(chrome|microsoftedge)\.google\.com\/webstore/i.test(tab.url || '')) {
+      throw new Error('This page can’t be filled (browser or extension page).');
+    }
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_FILL' });
+    } catch {
+      // content script not present (e.g. it loaded before the extension was reloaded): inject, then retry
+      await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: FORCE_FILES });
+      await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_FILL' });
+    }
+    return { ok: true };
+  },
+  async IS_QUEUE_TAB(_msg, sender) {
+    const queue = await getQueue();
+    const row = queue.rows[queue.currentIndex];
+    const isQueueTab = !!(sender && sender.tab && queue.activeTabId === sender.tab.id && row && row.status === 'Opened');
+    return { queue: isQueueTab };
+  },
   async LEARN(msg) {
     // Upsert by normalised question so the same question keeps one (latest) answer.
     const { learned = [] } = await chrome.storage.local.get('learned');
@@ -305,6 +337,20 @@ const handlers = {
 };
 
 const UNLOCKED = new Set(['GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
+
+// ---- keyboard macros -------------------------------------------------------
+// Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue
+// without opening the popup — like a keyboard macro for applying.
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    const run = {
+      scan_fill: () => handlers.SCAN_FILL_ACTIVE(),
+      applied_next: () => withLock(() => finishCurrent('Applied', '')),
+      skip_job: () => withLock(() => finishCurrent('Failed', 'Did not apply (skipped)')),
+    }[command];
+    if (run) run().catch((e) => log('command', command, e));
+  });
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = handlers[msg && msg.type];
