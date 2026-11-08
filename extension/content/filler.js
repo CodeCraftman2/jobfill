@@ -545,30 +545,46 @@
     panelRoot = host.attachShadow({ mode: 'open' });
     panelRoot.innerHTML = `
       <style>
-        .box{font:13px/1.4 system-ui,sans-serif;background:#111827;color:#f9fafb;border-radius:10px;padding:10px 12px;
-             box-shadow:0 6px 24px rgba(0,0,0,.35);width:270px}
-        .title{font-weight:600;margin-bottom:2px}.sub{color:#9ca3af;font-size:12px;margin-bottom:8px}
+        .box{font:13px/1.4 system-ui,sans-serif;background:#16181c;color:#f3f4f6;border:1px solid #2a2e35;border-radius:12px;
+             padding:8px 12px 10px;box-shadow:0 10px 30px rgba(0,0,0,.45);width:270px;transition:opacity .1s}
+        .hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none;margin:-2px -4px 6px;padding:3px 4px;border-radius:7px}
+        .hdr:hover{background:#1d2024}
+        .title{font-weight:700;display:flex;align-items:center;gap:5px}.title .d{color:#ff5a1f}
+        .ctrls{display:flex;align-items:center;gap:7px}
+        .opa{width:60px;height:4px;cursor:pointer;accent-color:#ff5a1f}
+        .icon{background:#2a2e35;border:0;border-radius:6px;color:#f3f4f6;width:22px;height:20px;padding:0;cursor:pointer;font-size:14px;line-height:1}
+        .icon:hover{background:#3a3f47}
+        .sub{color:#9aa0aa;font-size:12px;margin-bottom:8px}
         .live{color:#a7f3d0;font-variant-numeric:tabular-nums;margin-bottom:4px;min-height:18px}
-        .stat{margin-bottom:8px}.attn{color:#fbbf24}
-        .learn{border-top:1px solid #374151;margin:0 0 8px;padding-top:6px}.learn:empty{display:none}
+        .stat{margin-bottom:8px}.attn{color:#f0a830}
+        .learn{border-top:1px solid #2a2e35;margin:0 0 8px;padding-top:6px}.learn:empty{display:none}
         .lhead{font-weight:600;margin-bottom:4px}.item{font-size:12px;margin:5px 0;overflow-wrap:anywhere}
-        .item .q{color:#9ca3af}.item button{padding:2px 7px;margin:3px 4px 0 0;font-size:12px}
+        .item .q{color:#9aa0aa}.item button{padding:2px 7px;margin:3px 4px 0 0;font-size:12px}
         .btns{display:flex;flex-wrap:wrap;gap:6px}
-        button{font:inherit;border:0;border-radius:6px;padding:5px 9px;cursor:pointer;background:#374151;color:#fff}
-        button.primary{background:#16a34a}button.warn{background:#b45309}button:hover{filter:brightness(1.15)}
+        button{font:inherit;border:0;border-radius:7px;padding:5px 9px;cursor:pointer;background:#2a2e35;color:#fff}
+        button.primary{background:#ff5a1f}button.warn{background:#b45309}button:hover{filter:brightness(1.12)}
+        .box.min .body{display:none}.box.min{width:auto}
       </style>
-      <div class="box">
-        <div class="title">JobFill</div>
-        <div class="sub" id="where"></div>
-        <div class="live" id="live"></div>
-        <div class="stat" id="stat">Waiting…</div>
-        <div class="learn" id="empty"></div>
-        <div class="learn" id="learn"></div>
-        <div class="btns">
-          <button id="refill">Refill</button>
-          <button id="next" class="primary">Mark Applied &amp; Next</button>
-          <button id="skip">Skip</button>
-          <button id="fail" class="warn">Mark Failed</button>
+      <div class="box" id="box">
+        <div class="hdr" id="hdr">
+          <span class="title"><span class="d">◆</span> JobFill</span>
+          <span class="ctrls">
+            <input id="opacity" class="opa" type="range" min="35" max="100" value="100" title="Transparency">
+            <button id="min" class="icon" title="Minimise / expand">–</button>
+          </span>
+        </div>
+        <div class="body" id="body">
+          <div class="sub" id="where"></div>
+          <div class="live" id="live"></div>
+          <div class="stat" id="stat">Waiting…</div>
+          <div class="learn" id="empty"></div>
+          <div class="learn" id="learn"></div>
+          <div class="btns">
+            <button id="refill">Refill</button>
+            <button id="next" class="primary">Mark Applied &amp; Next</button>
+            <button id="skip">Skip</button>
+            <button id="fail" class="warn">Mark Failed</button>
+          </div>
         </div>
       </div>`;
     const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
@@ -598,6 +614,59 @@
       r.onclick = () => runPass();
     }
     document.documentElement.appendChild(host);
+    makePanelMovable(host);
+  }
+
+  /** Make the panel draggable by its header, add a transparency slider and minimise, and remember them. */
+  function makePanelMovable(host) {
+    const box = panelRoot.getElementById('box');
+    const hdr = panelRoot.getElementById('hdr');
+    const slider = panelRoot.getElementById('opacity');
+    const minBtn = panelRoot.getElementById('min');
+    let prefs = {};
+    const save = () => { try { chrome.storage.local.set({ panelPrefs: prefs }); } catch { /* ignore */ } };
+    const clamp = (x, y) => [
+      Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, x)),
+      Math.max(4, Math.min(window.innerHeight - host.offsetHeight - 4, y)),
+    ];
+    const place = (x, y) => {
+      const [cx, cy] = clamp(x, y);
+      host.style.left = cx + 'px'; host.style.top = cy + 'px';
+      host.style.right = 'auto'; host.style.bottom = 'auto';
+    };
+
+    slider.addEventListener('input', () => { box.style.opacity = slider.value / 100; prefs.opacity = +slider.value; save(); });
+    minBtn.addEventListener('click', () => { const on = box.classList.toggle('min'); minBtn.textContent = on ? '+' : '–'; prefs.min = on; save(); });
+
+    let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
+    const onMove = (e) => dragging && place(ox + (e.clientX - sx), oy + (e.clientY - sy));
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      prefs.left = parseInt(host.style.left, 10); prefs.top = parseInt(host.style.top, 10); save();
+    };
+    hdr.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('input,button')) return; // let the slider / buttons work
+      const r = host.getBoundingClientRect();
+      ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+      place(r.left, r.top);
+      dragging = true;
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+      e.preventDefault();
+    });
+
+    // restore last position / transparency / minimised state
+    try {
+      chrome.storage.local.get('panelPrefs').then(({ panelPrefs }) => {
+        prefs = panelPrefs || {};
+        if (prefs.opacity) { slider.value = prefs.opacity; box.style.opacity = prefs.opacity / 100; }
+        if (prefs.min) { box.classList.add('min'); minBtn.textContent = '+'; }
+        if (prefs.left != null && prefs.top != null) place(prefs.left, prefs.top);
+      }).catch(() => {});
+    } catch { /* ignore */ }
   }
 
   // ---- learning: offer to remember answers the user types -------------------
