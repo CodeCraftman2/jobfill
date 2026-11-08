@@ -6,31 +6,28 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill</div>
+  <div class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill</div>
+    <button id="dash" class="ghost" title="Open the full dashboard">Dashboard</button>
+  </div>
 
-  <button id="scanfill" class="primary big">⚡ Scan &amp; fill this page</button>
-  <div id="scanmsg" class="hint">Fills the application you’re on, from your profile. You click Submit.</div>
+  <button id="scanfill" class="primary big" title="Fill the job application on this page">⚡ Scan &amp; Fill</button>
+  <div id="scanmsg" class="hint">Fills this application from your profile. You click Submit.</div>
 
   <div class="card">
-    <div class="qhead">Sheet queue <span class="qsub">apply through a list</span></div>
-    <div id="where" class="where">No job sheet loaded</div>
+    <div class="qhead">Sheet queue</div>
+    <div id="where" class="where">No sheet loaded</div>
     <div id="progwrap" class="progwrap" hidden><span id="progApplied" class="seg ok"></span><span id="progFailed" class="seg bad"></span></div>
     <div id="chips" class="chips"></div>
 
     <div class="row">
-      <button id="toggle" class="primary">Start</button>
-      <button id="next">Applied → Next</button>
+      <button id="toggle" class="primary" title="Start / pause working through the sheet">Start</button>
+      <button id="next" title="Mark this job Applied and open the next">✓ Applied</button>
     </div>
     <div class="row">
-      <button id="skip">Skip (couldn’t apply)</button>
-      <button id="dash">Dashboard</button>
-    </div>
-
-    <div class="failzone">
-      <div class="row">
-        <button id="fail" class="warn">Fail</button>
-        <input id="reason" placeholder="fail reason (optional)">
-      </div>
+      <button id="skip" title="Couldn’t apply — mark as failed and move on">Skip</button>
+      <button id="fail" class="warn" title="Mark this job failed">Fail</button>
+      <input id="reason" placeholder="fail reason">
     </div>
   </div>
 
