@@ -8,6 +8,9 @@ const DEBUG = false;
 const log = (...args) => DEBUG && console.log('[JobFill]', ...args);
 
 const CONTENT_FILES = ['lib/matcher.js', 'content/adapters.js', 'content/filler.js'];
+// Full set (incl. resumes.js) injected on demand when "Scan & fill this page" runs on a tab the
+// declared content script somehow isn't on.
+const FORCE_FILES = ['lib/matcher.js', 'content/adapters.js', 'lib/resumes.js', 'content/filler.js'];
 const DEFAULT_SETTINGS = {
   overwrite: false,
   sameTab: false,
@@ -286,6 +289,25 @@ const handlers = {
   GEMINI: (msg) => askGemini(msg.prompt, !!msg.json, msg.resume),
   // The ambient (auto-fill-on-open) content script asks whether this tab is the one the queue is
   // driving. If it is, the auto script stands down and lets the queue fill it (no double-fill).
+  // "Scan & fill this page" from the popup: fill the active tab on demand, whatever page it is.
+  async SCAN_FILL_ACTIVE() {
+    const { profile } = await chrome.storage.local.get('profile');
+    if (!profile) throw new Error('No profile yet — open the dashboard and add your details first.');
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || tab.id == null) throw new Error('No active tab.');
+    if (/^(chrome|edge|brave|about|chrome-extension|edge-extension|view-source|devtools):/i.test(tab.url || '') ||
+        /^https:\/\/(chrome|microsoftedge)\.google\.com\/webstore/i.test(tab.url || '')) {
+      throw new Error('This page can’t be filled (browser or extension page).');
+    }
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_FILL' });
+    } catch {
+      // content script not present (e.g. it loaded before the extension was reloaded): inject, then retry
+      await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: FORCE_FILES });
+      await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_FILL' });
+    }
+    return { ok: true };
+  },
   async IS_QUEUE_TAB(_msg, sender) {
     const queue = await getQueue();
     const row = queue.rows[queue.currentIndex];

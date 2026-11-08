@@ -866,6 +866,9 @@
       frameResults.set(msg.frame, { filled: msg.filled, total: msg.total, needsAttention: msg.needsAttention, ai: msg.ai || [] });
       renderPanel();
       if (!(ctx && ctx.auto)) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
+    } else if (msg.type === 'SCAN_FILL') {
+      // "Scan & fill this page" from the popup: fill now, whatever the page looks like.
+      autoInit(true).catch(() => {});
     }
   });
 
@@ -889,30 +892,31 @@
     try { return await chrome.runtime.sendMessage(m); } catch { return null; }
   }
 
-  async function autoInit() {
-    if (ctx) return; // a queue FILL already took this tab over
+  async function autoInit(force) {
+    if (ctx) { if (force) runPass(); return; } // already active: just refill when forced
     let data;
     try { data = await chrome.storage.local.get(['profile', 'settings', 'resumes', 'resume', 'resumeRules', 'defaultResumeId', 'learned']); }
     catch { return; }
     if (!data.profile) return; // nothing to fill from yet
     const settings = { ...AUTO_DEFAULTS, ...(data.settings || {}) };
-    if (settings.autoFillOnOpen === false) return;
+    if (!force && settings.autoFillOnOpen === false) return;
 
     adapter = globalThis.JobFillAdapters ? globalThis.JobFillAdapters.detect(location.href) : adapter;
 
-    // Only act on something that looks like a job application: enough fields we can actually
-    // answer from the profile, or a known applicant-tracking / job site. Decided before any
-    // messaging so ordinary pages bail out with no background round-trip.
-    const probe = { profile: data.profile, row: {}, headers: [], learned: data.learned || [] };
-    const answerable = collectFields(document)
-      .filter((f) => ['text', 'textarea', 'select', 'radio', 'combobox', 'checkboxgroup'].includes(f.type) && M.resolve(f, probe)).length;
-    const isAts = ATS.test(location.href);
-    if (!isAts && answerable < 3) return; // generic page: need a few answerable fields
-    if (isAts && answerable < 1) return; // ATS page before its form has loaded: the observer will catch it later
+    // On open, only act on something that looks like a job application (enough fields we can answer,
+    // or a known ATS/job host). When the user clicks "Scan & fill" (force), skip the gate entirely.
+    if (!force) {
+      const probe = { profile: data.profile, row: {}, headers: [], learned: data.learned || [] };
+      const answerable = collectFields(document)
+        .filter((f) => ['text', 'textarea', 'select', 'radio', 'combobox', 'checkboxgroup'].includes(f.type) && M.resolve(f, probe)).length;
+      const isAts = ATS.test(location.href);
+      if (!isAts && answerable < 3) return; // generic page: need a few answerable fields
+      if (isAts && answerable < 1) return; // ATS page before its form has loaded: the observer will catch it later
 
-    const q = await msgBg({ type: 'IS_QUEUE_TAB' });
-    if (q && q.ok && q.result && q.result.queue) return; // the sheet queue is driving this tab
-    if (ctx) return; // a FILL arrived while we were asking
+      const q = await msgBg({ type: 'IS_QUEUE_TAB' });
+      if (q && q.ok && q.result && q.result.queue) return; // the sheet queue is driving this tab
+      if (ctx) return; // a FILL arrived while we were asking
+    }
 
     const resumes = globalThis.JobFillResumes ? globalThis.JobFillResumes.withLegacy(data) : [];
     const row = { role: pageRole(), company: pageCompany(), link: location.href };
