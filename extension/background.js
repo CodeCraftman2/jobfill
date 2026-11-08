@@ -255,6 +255,27 @@ const handlers = {
     queue.running = false;
     await saveQueue(queue);
   },
+  // ‹ › navigation in the panel: open the previous/next row without changing its status.
+  async GO(msg) {
+    const queue = await getQueue();
+    if (!queue.rows.length) return;
+    const base = queue.currentIndex < 0 ? 0 : queue.currentIndex;
+    const i = Math.max(0, Math.min(queue.rows.length - 1, base + (msg.delta || 0)));
+    queue.currentIndex = i;
+    const row = queue.rows[i];
+    if (!row.status || row.status === 'Pending') row.status = 'Opened';
+    const url = withScheme(row.link);
+    const settings = await getSettings();
+    if (settings.sameTab && (await tabExists(queue.activeTabId))) {
+      await saveQueue(queue);
+      await chrome.tabs.update(queue.activeTabId, { url, active: true });
+    } else {
+      await saveQueue(queue);
+      const tab = await chrome.tabs.create({ url, active: true });
+      queue.activeTabId = tab.id;
+      await saveQueue(queue);
+    }
+  },
   NEXT: (msg) => finishCurrent('Applied', msg.notes),
   // Skipping a job means it was not applied to: record it as Failed so it shows up as "failed to apply".
   SKIP: (msg) => finishCurrent('Failed', msg.reason || 'Did not apply (skipped)'),

@@ -537,106 +537,184 @@
 
   let panelRoot = null;
 
+  const CORNERS = ['tr', 'tl', 'bl', 'br'];
+  const CORNER_LABEL = { tr: 'Top-Right', tl: 'Top-Left', bl: 'Bottom-Left', br: 'Bottom-Right' };
+
   function buildPanel() {
     if (!IS_TOP || panelRoot) return;
     const host = document.createElement('div');
     host.id = 'jobfill-panel';
-    host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;';
+    host.style.cssText = 'position:fixed;right:14px;top:14px;z-index:2147483647;';
     panelRoot = host.attachShadow({ mode: 'open' });
     panelRoot.innerHTML = `
       <style>
-        .box{font:13px/1.4 system-ui,sans-serif;background:#16181c;color:#f3f4f6;border:1px solid #2a2e35;border-radius:12px;
-             padding:8px 12px 10px;box-shadow:0 10px 30px rgba(0,0,0,.45);width:270px;transition:opacity .1s}
-        .hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none;margin:-2px -4px 6px;padding:3px 4px;border-radius:7px}
-        .hdr:hover{background:#1d2024}
-        .title{font-weight:700;display:flex;align-items:center;gap:5px}.title .d{color:#ff5a1f}
-        .ctrls{display:flex;align-items:center;gap:7px}
-        .opa{width:60px;height:4px;cursor:pointer;accent-color:#ff5a1f}
-        .icon{background:#2a2e35;border:0;border-radius:6px;color:#f3f4f6;width:22px;height:20px;padding:0;cursor:pointer;font-size:14px;line-height:1}
-        .icon:hover{background:#3a3f47}
-        .sub{color:#9aa0aa;font-size:12px;margin-bottom:8px}
-        .live{color:#a7f3d0;font-variant-numeric:tabular-nums;margin-bottom:4px;min-height:18px}
-        .stat{margin-bottom:8px}.attn{color:#f0a830}
-        .learn{border-top:1px solid #2a2e35;margin:0 0 8px;padding-top:6px}.learn:empty{display:none}
-        .lhead{font-weight:600;margin-bottom:4px}.item{font-size:12px;margin:5px 0;overflow-wrap:anywhere}
-        .item .q{color:#9aa0aa}.item button{padding:2px 7px;margin:3px 4px 0 0;font-size:12px}
-        .btns{display:flex;flex-wrap:wrap;gap:6px}
-        button{font:inherit;border:0;border-radius:7px;padding:5px 9px;cursor:pointer;background:#2a2e35;color:#fff}
-        button.primary{background:#ff5a1f}button.warn{background:#b45309}button:hover{filter:brightness(1.12)}
+        .box{font:13px/1.35 system-ui,sans-serif;background:#16181c;color:#f3f4f6;border:1px solid #2a2e35;border-radius:12px;
+             padding:8px;box-shadow:0 12px 32px rgba(0,0,0,.5);width:248px;transition:opacity .1s}
+        .bar{display:flex;align-items:center;gap:6px;cursor:move;user-select:none;margin-bottom:7px}
+        .bar .sp{flex:1}
+        .mini{background:#1d2024;border:1px solid #2a2e35;border-radius:7px;color:#cfd3da;font:600 11px system-ui;
+              padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+        .mini:hover{background:#24272d;color:#fff}
+        .scanrow{display:flex;align-items:center;gap:7px;margin-bottom:3px}
+        .scan{flex:1;background:#ff5a1f;border:0;border-radius:8px;color:#fff;font:700 13px system-ui;padding:8px;cursor:pointer}
+        .scan:hover{background:#ff7a4d}
+        .opa{width:56px;height:4px;cursor:pointer;accent-color:#ff5a1f}
+        .hint2{color:#6b7280;font-size:10.5px;margin:0 0 8px 2px}
+        .nav{display:flex;align-items:center;gap:6px;background:#1d2024;border:1px solid #23262c;border-radius:8px;padding:5px 8px;margin-bottom:7px}
+        .nav .where{flex:1;font-weight:600;overflow-wrap:anywhere;font-size:12px}
+        .arr{background:#2a2e35;border:0;border-radius:6px;color:#fff;width:22px;height:20px;cursor:pointer;font-size:13px;line-height:1;padding:0}
+        .arr:hover{background:#3a3f47}
+        .live{color:#a7f3d0;font-variant-numeric:tabular-nums;margin:0 0 7px 2px;min-height:15px;font-size:11.5px}
+        .live:empty{display:none}
+        .chips{display:flex;gap:5px;margin-bottom:8px}.chips:empty{display:none}
+        .chip{flex:1;display:inline-flex;align-items:center;gap:5px;justify-content:center;background:#1d2024;border:1px solid #23262c;
+              border-radius:7px;padding:4px 6px;font-size:11px;color:#9aa0aa}
+        .chip b{color:#f3f4f6;font-weight:700}
+        .dot{width:6px;height:6px;border-radius:50%}
+        .dot.ok{background:#22c55e}.dot.amber{background:#f0a830}.dot.bad{background:#ef4444}
+        .acts{display:flex;gap:5px;align-items:center}
+        .act{flex:0 0 auto;background:#2a2e35;border:1px solid #3a3f47;border-radius:8px;color:#f3f4f6;cursor:pointer;
+             padding:6px 8px;display:inline-flex;align-items:center;gap:5px;font:600 12px system-ui}
+        .act:hover{filter:brightness(1.15)}
+        .act .ico{font-size:13px;line-height:1}
+        .act.ok{border-color:#1f6f3e;color:#4ade80}.act.bad{border-color:#7f1d1d;color:#ff8a8a}
+        .reason{flex:1;min-width:0;background:#1d2024;border:1px solid #2a2e35;border-radius:7px;color:#f3f4f6;font:inherit;font-size:11.5px;padding:5px 7px}
+        .reason::placeholder{color:#6b7280}
+        .box.icons .act .lbl{display:none}
+        .learn{border-top:1px solid #2a2e35;margin:8px 0 0;padding-top:6px}.learn:empty{display:none}
+        .lhead{font-weight:600;margin-bottom:4px}.item{font-size:11.5px;margin:5px 0;overflow-wrap:anywhere}
+        .item .q{color:#9aa0aa}.item button{padding:2px 7px;margin:3px 4px 0 0;font-size:11.5px;background:#2a2e35;border:0;border-radius:6px;color:#fff;cursor:pointer}
         .box.min .body{display:none}.box.min{width:auto}
       </style>
-      <div class="box" id="box">
-        <div class="hdr" id="hdr">
-          <span class="title"><span class="d">◆</span> JobFill</span>
-          <span class="ctrls">
-            <input id="opacity" class="opa" type="range" min="35" max="100" value="100" title="Transparency">
-            <button id="min" class="icon" title="Minimise / expand">–</button>
-          </span>
+      <div class="box icons" id="box">
+        <div class="bar" id="bar">
+          <button id="iconsBtn" class="mini" title="Show button labels">Icons</button>
+          <button id="posBtn" class="mini" title="Move to another corner">⌖ Top-Right</button>
+          <span class="sp"></span>
+          <button id="min" class="mini" title="Minimise / expand">–</button>
         </div>
         <div class="body" id="body">
-          <div class="sub" id="where"></div>
+          <div class="scanrow">
+            <button id="scan" class="scan" title="Fill this page (Alt+Shift+F)">⚡ Scan &amp; Fill</button>
+            <input id="opacity" class="opa" type="range" min="35" max="100" value="100" title="Transparency">
+          </div>
+          <div class="hint2">Alt+Shift+F</div>
+          <div class="nav" id="navrow">
+            <span class="where" id="where"></span>
+            <button id="prev" class="arr" title="Previous job">‹</button>
+            <button id="next2" class="arr" title="Next job">›</button>
+          </div>
           <div class="live" id="live"></div>
-          <div class="stat" id="stat">Waiting…</div>
+          <div class="chips" id="chips"></div>
+          <div class="acts" id="acts">
+            <button id="toggle" class="act" title="Start / pause the queue"><span class="ico">⏸</span><span class="lbl">Pause</span></button>
+            <button id="applied" class="act ok" title="Mark Applied &amp; open next"><span class="ico">✓</span><span class="lbl">Applied</span></button>
+            <button id="skip" class="act" title="Skip — couldn’t apply"><span class="ico">⊘</span><span class="lbl">Skip</span></button>
+            <input id="reason" class="reason" placeholder="fail reason">
+            <button id="fail" class="act bad" title="Mark failed"><span class="ico">!</span><span class="lbl">Fail</span></button>
+          </div>
           <div class="learn" id="empty"></div>
           <div class="learn" id="learn"></div>
-          <div class="btns">
-            <button id="refill">Refill</button>
-            <button id="next" class="primary">Mark Applied &amp; Next</button>
-            <button id="skip">Skip</button>
-            <button id="fail" class="warn">Mark Failed</button>
-          </div>
         </div>
       </div>`;
     const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
-    const done = (label) => { panelRoot.getElementById('stat').textContent = label; };
-    panelRoot.getElementById('refill').onclick = () => send('REFILL');
-    // Two-step: first click arms the button for 3s, second click confirms.
-    const nextBtn = panelRoot.getElementById('next');
-    let armTimer = null;
-    const disarm = () => { clearTimeout(armTimer); armTimer = null; nextBtn.innerHTML = 'Mark Applied &amp; Next'; };
-    nextBtn.onclick = () => {
-      if (!armTimer) {
-        nextBtn.textContent = 'Confirm: Applied?';
-        armTimer = setTimeout(disarm, 3000);
-        return;
-      }
-      disarm();
-      send('NEXT', { notes: '' });
-      done('Marked Applied ✓');
+    panelRoot.getElementById('scan').onclick = () => runPass();
+    panelRoot.getElementById('prev').onclick = () => send('GO', { delta: -1 });
+    panelRoot.getElementById('next2').onclick = () => send('GO', { delta: 1 });
+    panelRoot.getElementById('toggle').onclick = async () => {
+      let running = false;
+      try { const { queue } = await chrome.storage.local.get('queue'); running = !!(queue && queue.running); } catch { /* ignore */ }
+      send(running ? 'PAUSE' : 'START');
     };
-    panelRoot.getElementById('skip').onclick = () => { send('SKIP', { reason: 'Skipped by user' }); done('Skipped'); };
-    panelRoot.getElementById('fail').onclick = () => { send('FAIL', { reason: 'Marked failed by user' }); done('Marked Failed'); };
-    // Ambient auto-fill has no sheet queue: hide the queue controls, keep a local "Fill again".
+    panelRoot.getElementById('applied').onclick = () => send('NEXT', { notes: '' });
+    panelRoot.getElementById('skip').onclick = () => send('SKIP', { reason: 'Did not apply (skipped)' });
+    panelRoot.getElementById('fail').onclick = () => send('FAIL', { reason: panelRoot.getElementById('reason').value.trim() || 'Marked failed' });
+
+    // Ambient auto-fill has no sheet queue: hide the queue bits, keep Scan & Fill + transparency.
     if (ctx && ctx.auto) {
-      for (const id of ['next', 'skip', 'fail']) { const b = panelRoot.getElementById(id); if (b) b.style.display = 'none'; }
-      const r = panelRoot.getElementById('refill');
-      r.textContent = 'Fill again';
-      r.onclick = () => runPass();
+      for (const id of ['navrow', 'chips', 'acts']) { const el = panelRoot.getElementById(id); if (el) el.style.display = 'none'; }
+      panelRoot.getElementById('scan').textContent = '⚡ Fill again';
     }
     document.documentElement.appendChild(host);
-    makePanelMovable(host);
+    initPanelChrome(host);
   }
 
-  /** Make the panel draggable by its header, add a transparency slider and minimise, and remember them. */
-  function makePanelMovable(host) {
+  function chipEl(kind, label, n) {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    const d = document.createElement('span');
+    d.className = 'dot ' + kind;
+    const b = document.createElement('b');
+    b.textContent = n;
+    c.append(d, document.createTextNode(label + ' '), b);
+    return c;
+  }
+
+  /** Keep the queue-driven bits of the panel (counts, Start/Pause icon) in sync with storage. */
+  async function updatePanelState() {
+    if (!panelRoot || (ctx && ctx.auto)) return;
+    let queue;
+    try { ({ queue } = await chrome.storage.local.get('queue')); } catch { return; }
+    const rows = (queue && queue.rows) || [];
+    const tg = panelRoot.getElementById('toggle');
+    if (tg) {
+      const running = !!(queue && queue.running);
+      tg.querySelector('.ico').textContent = running ? '⏸' : '▶';
+      tg.querySelector('.lbl').textContent = running ? 'Pause' : 'Start';
+    }
+    const chips = panelRoot.getElementById('chips');
+    if (chips) {
+      if (!rows.length) { chips.replaceChildren(); return; }
+      const c = (s) => rows.filter((r) => (r.status || 'Pending') === s).length;
+      chips.replaceChildren(
+        chipEl('ok', 'App', c('Applied')),
+        chipEl('amber', 'Pend', c('Pending') + c('Opened')),
+        chipEl('bad', 'Fail', c('Failed')),
+      );
+    }
+  }
+
+  /** Dragging, transparency, minimise, corner-snapping, icon/label toggle — all remembered. */
+  function initPanelChrome(host) {
     const box = panelRoot.getElementById('box');
-    const hdr = panelRoot.getElementById('hdr');
+    const bar = panelRoot.getElementById('bar');
     const slider = panelRoot.getElementById('opacity');
     const minBtn = panelRoot.getElementById('min');
+    const posBtn = panelRoot.getElementById('posBtn');
+    const iconsBtn = panelRoot.getElementById('iconsBtn');
     let prefs = {};
     const save = () => { try { chrome.storage.local.set({ panelPrefs: prefs }); } catch { /* ignore */ } };
-    const clamp = (x, y) => [
+
+    const snapCorner = (corner) => {
+      const w = host.offsetWidth, h = host.offsetHeight, m = 14;
+      const x = /l$/.test(corner) ? m : window.innerWidth - w - m;
+      const y = /^t/.test(corner) ? m : window.innerHeight - h - m;
+      host.style.left = x + 'px'; host.style.top = y + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
+      posBtn.textContent = '⌖ ' + CORNER_LABEL[corner];
+    };
+    const clampXY = (x, y) => [
       Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, x)),
       Math.max(4, Math.min(window.innerHeight - host.offsetHeight - 4, y)),
     ];
     const place = (x, y) => {
-      const [cx, cy] = clamp(x, y);
-      host.style.left = cx + 'px'; host.style.top = cy + 'px';
-      host.style.right = 'auto'; host.style.bottom = 'auto';
+      const [cx, cy] = clampXY(x, y);
+      host.style.left = cx + 'px'; host.style.top = cy + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
     };
 
     slider.addEventListener('input', () => { box.style.opacity = slider.value / 100; prefs.opacity = +slider.value; save(); });
     minBtn.addEventListener('click', () => { const on = box.classList.toggle('min'); minBtn.textContent = on ? '+' : '–'; prefs.min = on; save(); });
+    iconsBtn.addEventListener('click', () => {
+      const on = box.classList.toggle('icons');
+      iconsBtn.textContent = on ? 'Icons' : 'Labels';
+      iconsBtn.title = on ? 'Show button labels' : 'Show icons only';
+      prefs.icons = on; save();
+    });
+    posBtn.addEventListener('click', () => {
+      const cur = CORNERS.indexOf(prefs.corner || 'tr');
+      prefs.corner = CORNERS[(cur + 1) % CORNERS.length];
+      delete prefs.left; delete prefs.top; // corner overrides a dragged position
+      snapCorner(prefs.corner); save();
+    });
 
     let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
     const onMove = (e) => dragging && place(ox + (e.clientX - sx), oy + (e.clientY - sy));
@@ -645,10 +723,10 @@
       dragging = false;
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
-      prefs.left = parseInt(host.style.left, 10); prefs.top = parseInt(host.style.top, 10); save();
+      prefs.left = parseInt(host.style.left, 10); prefs.top = parseInt(host.style.top, 10); prefs.corner = null; save();
     };
-    hdr.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('input,button')) return; // let the slider / buttons work
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('input,button')) return;
       const r = host.getBoundingClientRect();
       ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
       place(r.left, r.top);
@@ -658,15 +736,23 @@
       e.preventDefault();
     });
 
-    // restore last position / transparency / minimised state
     try {
       chrome.storage.local.get('panelPrefs').then(({ panelPrefs }) => {
         prefs = panelPrefs || {};
         if (prefs.opacity) { slider.value = prefs.opacity; box.style.opacity = prefs.opacity / 100; }
         if (prefs.min) { box.classList.add('min'); minBtn.textContent = '+'; }
+        if (prefs.icons === false) { box.classList.remove('icons'); iconsBtn.textContent = 'Labels'; }
         if (prefs.left != null && prefs.top != null) place(prefs.left, prefs.top);
-      }).catch(() => {});
-    } catch { /* ignore */ }
+        else snapCorner(prefs.corner || 'tr');
+      }).catch(() => snapCorner('tr'));
+    } catch { snapCorner('tr'); }
+
+    if (!ctx || !ctx.auto) {
+      updatePanelState();
+      try {
+        if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((ch) => { if (ch.queue) updatePanelState(); });
+      } catch { /* ignore */ }
+    }
   }
 
   // ---- learning: offer to remember answers the user types -------------------
@@ -814,9 +900,7 @@
     const where = [ctx.row.company, ctx.row.role].filter(Boolean).join(' · ');
     panelRoot.getElementById('where').textContent = ctx.auto
       ? (where || 'Autofilled this page')
-      : `Row ${ctx.rowIndex + 1} of ${ctx.total}` + (where ? ' · ' + where : '');
-    panelRoot.getElementById('stat').innerHTML =
-      `Filled ${agg.filled} / ${agg.total} fields · <span class="attn">${agg.needsAttention.length} need attention</span>`;
+      : `#${ctx.rowIndex + 1}/${ctx.total}` + (where ? ' · ' + where : '');
     const empty = panelRoot.getElementById('empty');
     empty.replaceChildren();
     if (agg.needsAttention.length) {
