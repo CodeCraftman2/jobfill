@@ -256,7 +256,8 @@ const handlers = {
     await saveQueue(queue);
   },
   NEXT: (msg) => finishCurrent('Applied', msg.notes),
-  SKIP: (msg) => finishCurrent('Skipped', msg.reason),
+  // Skipping a job means it was not applied to: record it as Failed so it shows up as "failed to apply".
+  SKIP: (msg) => finishCurrent('Failed', msg.reason || 'Did not apply (skipped)'),
   FAIL: (msg) => finishCurrent('Failed', msg.reason),
   async REFILL() {
     const queue = await getQueue();
