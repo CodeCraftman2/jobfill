@@ -51,7 +51,7 @@ $('toggle').onclick = async () => {
   render();
 };
 $('next').onclick = () => send('NEXT', { notes: '' });
-$('skip').onclick = () => send('SKIP', { reason: 'Skipped by user' });
+$('skip').onclick = () => send('SKIP', { reason: 'Did not apply (skipped)' });
 $('fail').onclick = () => send('FAIL', { reason: $('reason').value.trim() || 'Marked failed by user' });
 $('dash').onclick = () => chrome.runtime.openOptionsPage();
 
