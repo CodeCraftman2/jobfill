@@ -108,7 +108,7 @@
   <section class="card settings">
     <h2>Settings</h2>
     <div class="setgrid">
-      <label><input type="checkbox" id="autoFillOnOpen"> <b>Autofill job forms the moment I open them</b> — like a password manager, on any job site, no sheet needed (you still click Submit)</label>
+      <label><input type="checkbox" id="autoFillOnOpen"> <b>Autofill job forms the moment I open them</b> (any job site, no sheet needed)</label>
       <label><input type="checkbox" id="overwrite"> Overwrite fields that already have a value</label>
       <label><input type="checkbox" id="sameTab"> Reuse the same tab for each job (otherwise a new tab)</label>
       <label><input type="checkbox" id="learnPrompt"> Offer to remember answers I type into fields JobFill could not fill</label>
@@ -121,6 +121,19 @@
     <div class="setline"><label>Gemini API key <input type="password" id="geminiKey" autocomplete="off" placeholder="your own free-tier key"></label></div>
     <div class="setline"><label>Gemini model <input type="text" id="geminiModel" placeholder="gemini-2.0-flash"></label></div>
     <button id="clearAll" class="warn">Clear all data</button>
+  </section>
+
+  <section class="card shortcuts">
+    <h2>Keyboard shortcuts <span class="tag">auto-apply macros</span></h2>
+    <p class="hint">Apply without touching the mouse. Change any of these at <code>chrome://extensions/shortcuts</code>.</p>
+    <table class="keys">
+      <tbody>
+        <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Scan &amp; fill the page you're on</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></td><td>Mark the current job <b>Applied</b> and open the next</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td><b>Skip</b> (couldn't apply) and open the next</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">Flow: hotkey to fill → review → click the site's Submit → hotkey to go to the next. JobFill never clicks Submit for you.</p>
   </section>
 
   <footer class="foot">JobFill never clicks Submit or solves CAPTCHAs — you stay in control of every application.</footer>
