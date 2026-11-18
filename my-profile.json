@@ -1,0 +1,122 @@
+{
+  "personal": {
+    "firstName": "Yagya",
+    "lastName": "Saini",
+    "fullName": "Yagya Saini",
+    "preferredName": "Yagya",
+    "email": "moneyyst399@gmail.com",
+    "phone": "9773331399",
+    "headline": "Backend Developer | Java, Spring Boot, React | B.Tech CSE 2026",
+    "city": "New Delhi",
+    "state": "Delhi",
+    "country": "India",
+    "nationality": "Indian",
+    "linkedin": "https://www.linkedin.com/in/yagya-saini-05739a267/",
+    "github": "https://github.com/CodeCraftman2",
+    "portfolio": "https://codecraftman2.github.io",
+    "hackerrank": "https://www.hackerrank.com/profile/moneyyst399"
+  },
+  "education": {
+    "degree": "B.Tech",
+    "branch": "Computer Science Engineering",
+    "college": "ITER, Siksha 'O' Anusandhan University",
+    "collegeLocation": "Bhubaneswar, Odisha",
+    "startYear": "2022",
+    "graduationYear": "2026"
+  },
+  "job": {
+    "experienceYears": "0",
+    "fresher": "Yes",
+    "currentTitle": "",
+    "currentCompany": "",
+    "currentCTC": "180000",
+    "expectedCTC": "300000",
+    "noticePeriod": "Immediate",
+    "preferredLocation": "Remote / Delhi",
+    "willingToRelocate": "Delhi NCR",
+    "nightShift": "Yes",
+    "workMode": "Remote or On-site (Delhi)",
+    "workAuthorization": "Yes",
+    "requiresSponsorship": "No",
+    "skills": "Java, Spring Boot, React, Angular, Node.js, C++, C#, Python, SQL, MySQL, Hibernate, JPA, REST APIs, Backend development, .NET, Android SDK, Retrofit, Git, Bash scripting, Linux, AWS, Azure, CI/CD, Data Structures & Algorithms, OOP, Computer Networks, DBMS, SDLC, Agile (Scrum, Kanban), Test-Driven Development, Software QA"
+  },
+  "experience": [
+    {
+      "title": "Full Stack Developer Intern",
+      "company": "Massless Innovation Pvt. Ltd. (Karkhana Hub)",
+      "location": "New Delhi, India (Hybrid)",
+      "start": "Oct 2025",
+      "end": "Mar 2026",
+      "type": "internship",
+      "highlights": [
+        "Developed scalable full-stack modules using modern web technologies, contributing to platform features supporting creators and entrepreneurs",
+        "Implemented backend APIs and optimized database interactions, improving system efficiency and reducing response latency",
+        "Collaborated with cross-functional teams to design and deliver production-ready features following clean architecture and version control best practices"
+      ]
+    },
+    {
+      "title": "Full Stack Developer Intern",
+      "company": "Twinverse Technology Pvt. Ltd.",
+      "location": "Bhubaneswar, Odisha (Remote)",
+      "start": "Apr 2025",
+      "end": "Jul 2025",
+      "type": "internship",
+      "highlights": [
+        "Developed full-stack applications using modern frameworks (React, Node.js, Spring Boot) and cloud infrastructure (AWS/Azure) for scalable deployment",
+        "Optimized application performance through code refinement and implemented CI/CD pipelines, reducing deployment time by 30%"
+      ]
+    },
+    {
+      "title": "Android Developer (Intern)",
+      "company": "Mobogage Private Limited",
+      "location": "Jaipur, Rajasthan",
+      "start": "May 2024",
+      "end": "Jul 2024",
+      "type": "internship",
+      "highlights": [
+        "Engineered core app features using Java, Android SDK, XML, Retrofit/Volley, and modern UI components with efficient caching strategies, boosting functionality by 25% and reducing network latency by 15%",
+        "Improved app performance by 20% through memory leak resolution using Android Profiler and optimizing UI rendering with RecyclerView best practices"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Multi-Cloud Storage API",
+      "stack": "Angular, Spring Boot, SQL, Java",
+      "date": "Sep 2024",
+      "link": "https://github.com/CodeCraftman2/Project-MultiCloud_Storage_api",
+      "highlights": [
+        "Built RESTful API for cross-platform file sync (40% faster uploads) with Angular UI & Spring Boot backend (30% faster queries)",
+        "Implemented RBAC & metadata management for 5K+ file transactions under Infosys Springboard mentorship"
+      ]
+    },
+    { "name": "Trading AI", "stack": "AI, Analysis", "link": "https://github.com/CodeCraftman2/Trade-analysis", "summary": "AI tool for market trend prediction and trading analysis." },
+    { "name": "Renderverse Website", "stack": "Frontend, Web", "link": "https://renderverse.in/", "summary": "Responsive website for Renderverse services and portfolio." },
+    { "name": "Scrap AI", "stack": "AI, Web", "link": "https://github.com/CodeCraftman2/Waste-Management-AI", "summary": "AI-powered app for waste detection and reporting." },
+    { "name": "SnapStream", "stack": "Full-stack, Video", "link": "https://snap-stream-tan.vercel.app/sign-in", "summary": "App for recording, uploading, and sharing screen videos." },
+    { "name": "BitChord Jam Server", "stack": "Go, Backend, Realtime", "link": "https://github.com/CodeCraftman2/bitchord-jam-server", "summary": "Self-host helper for the BitChord Listen Together server, written in Go." },
+    { "name": "JobAI Interview Helper", "stack": "AI, Desktop", "link": "https://github.com/CodeCraftman2/jobAI", "summary": "Interview copilot and tutorial helper that makes candidates comfortable and confident in interviews." },
+    { "name": "MiniLedger", "stack": "React Native, Android", "link": "https://github.com/CodeCraftman2/MiniLegdger", "summary": "Offline-friendly Android app to track money lent to friends, with part payments, optional interest, and UPI QR requests." }
+  ],
+  "certifications": [
+    { "name": "CCNA 2025-W: Introduction to Networks", "issuer": "Cisco", "date": "Jun 2025" },
+    { "name": "SAP Cloud Application Programming Model", "issuer": "SAP", "date": "Jun 2025" },
+    { "name": "GitHub Foundations CI/CD", "issuer": "GitHub", "date": "Feb 2025" }
+  ],
+  "rules": [
+    { "match": ["notice period", "joining", "start date", "availability", "when can you join"], "value": "Immediate" },
+    { "match": ["expected ctc", "expected salary", "salary expectation"], "value": "300000" },
+    { "match": ["current ctc", "current salary"], "value": "180000" },
+    { "match": ["night shift", "us shift", "uk shift", "rotational shift"], "value": "Yes" },
+    { "match": ["years of experience", "total experience"], "value": "0" },
+    { "match": ["how did you hear"], "value": "LinkedIn" },
+    { "match": ["highest qualification", "highest education"], "value": "B.Tech" },
+    { "match": ["internship experience", "number of internships"], "value": "3" },
+    { "match": ["certifications", "certificates"], "value": "CCNA: Introduction to Networks (Cisco), SAP Cloud Application Programming Model (SAP), GitHub Foundations CI/CD (GitHub)" },
+    { "match": ["leetcode", "hackerrank", "coding profile"], "value": "https://www.hackerrank.com/profile/moneyyst399" }
+  ],
+  "answers": {
+    "aboutMe": "I'm a B.Tech Computer Science Engineering graduate (ITER, Siksha 'O' Anusandhan University, 2026) and a backend-focused full-stack developer skilled in Java, Spring Boot and React. I've done three internships: full-stack work at Massless Innovation (Karkhana Hub) and Twinverse Technology, and Android development at Mobogage, where I cut deployment time by 30% with CI/CD and improved app performance by 20%. I've also built a Multi-Cloud Storage API with Spring Boot and Angular under Infosys Springboard mentorship, and I hold Cisco CCNA, SAP CAP and GitHub Foundations certifications.",
+    "whyThisRole": "I enjoy building reliable backend systems and APIs, and this role lets me apply my Java, Spring Boot and full-stack internship experience to real production problems while continuing to learn from an experienced team."
+  }
+}
