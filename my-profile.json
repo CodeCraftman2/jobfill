@@ -27,15 +27,15 @@
   "job": {
     "experienceYears": "0",
     "fresher": "Yes",
-    "currentTitle": "",
-    "currentCompany": "",
+    "currentTitle": "Fresher",
+    "currentCompany": "Fresher",
     "currentCTC": "180000",
     "expectedCTC": "300000",
     "noticePeriod": "Immediate",
     "preferredLocation": "Remote / Delhi",
     "willingToRelocate": "Delhi NCR",
     "nightShift": "Yes",
-    "workMode": "Remote or On-site (Delhi)",
+    "workMode": "Remote or On-site",
     "workAuthorization": "Yes",
     "requiresSponsorship": "No",
     "skills": "Java, Spring Boot, React, Angular, Node.js, C++, C#, Python, SQL, MySQL, Hibernate, JPA, REST APIs, Backend development, .NET, Android SDK, Retrofit, Git, Bash scripting, Linux, AWS, Azure, CI/CD, Data Structures & Algorithms, OOP, Computer Networks, DBMS, SDLC, Agile (Scrum, Kanban), Test-Driven Development, Software QA"
