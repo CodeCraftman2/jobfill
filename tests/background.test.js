@@ -156,3 +156,32 @@ test('background: the plan call asks Gemini for JSON, and LEARN upserts by quest
   assert.equal(store.learned.length, 1); // same question, latest answer wins, blank ignored
   assert.equal(store.learned[0].answer, '35000');
 });
+
+test('background: TEST_GEMINI uses the typed key and model even when Gemini is switched off', async () => {
+  seed({ settings: { geminiEnabled: false, geminiKey: '' } });
+  geminiReply = 'Three internships in full-stack development.';
+  const res = await send({ type: 'TEST_GEMINI', key: 'TYPED', model: 'gemini-test' });
+  assert.equal(res.ok, true);
+  assert.equal(res.result.answer, 'Three internships in full-stack development.');
+  assert.equal(res.result.model, 'gemini-test');
+  assert.match(calls.fetch[0].url, /models\/gemini-test:generateContent$/);
+  assert.equal(calls.fetch[0].init.headers['x-goog-api-key'], 'TYPED');
+});
+
+test('background: TEST_GEMINI explains a bad key, an unknown model and a missing key', async () => {
+  seed();
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid. Please pass a valid API key.' } }) });
+    let res = await send({ type: 'TEST_GEMINI', key: 'BAD', model: 'gemini-2.0-flash' });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /HTTP 400: the API key is not valid/);
+    globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => { throw new Error('not json'); } });
+    res = await send({ type: 'TEST_GEMINI', key: 'K', model: 'gemini-nope' });
+    assert.match(res.error, /model "gemini-nope" was not found/);
+    res = await send({ type: 'TEST_GEMINI', key: '', model: '' });
+    assert.match(res.error, /Enter a Gemini API key/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

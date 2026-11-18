@@ -120,6 +120,9 @@
     </div>
     <div class="setline"><label>Gemini API key <input type="password" id="geminiKey" autocomplete="off" placeholder="your own free-tier key"></label></div>
     <div class="setline"><label>Gemini model <input type="text" id="geminiModel" placeholder="gemini-2.0-flash"></label></div>
+    <div class="setline"><button id="testGemini" type="button">Test API key</button>
+      <span class="hint">Asks Gemini one sample form question (sends your name, headline, skills and job titles to Google).</span></div>
+    <p id="geminiTestStatus" class="status"></p>
     <button id="clearAll" class="warn">Clear all data</button>
   </section>
 
