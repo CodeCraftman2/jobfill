@@ -227,19 +227,61 @@ async function askGemini(prompt, json = false, resume = null) {
   if (resume && resume.base64 && /pdf/i.test(resume.type || '')) {
     parts.push({ inlineData: { mimeType: 'application/pdf', data: resume.base64 } });
   }
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.geminiModel)}:generateContent`;
+  return callGemini(settings.geminiKey, settings.geminiModel, parts, json);
+}
+
+/** One generateContent call. Throws a readable error (bad key, unknown model, quota) on failure. */
+async function callGemini(key, model, parts, json = false) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({
       contents: [{ parts }],
       ...(json ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
     }),
     signal: AbortSignal.timeout(20000),
   });
-  if (!res.ok) throw new Error('Gemini HTTP ' + res.status);
+  if (!res.ok) throw new Error(await geminiErrorText(res, model));
   const data = await res.json();
   return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim() || null;
+}
+
+async function geminiErrorText(res, model) {
+  let detail = '';
+  try { detail = ((await res.json()).error || {}).message || ''; } catch { /* body was not JSON */ }
+  const why = {
+    400: /api key/i.test(detail) ? 'the API key is not valid' : 'Google rejected the request',
+    401: 'the API key is not valid',
+    403: 'this key is not allowed to use the Gemini API',
+    404: `the model "${model}" was not found`,
+    429: 'the key is out of quota or rate-limited; try again later',
+  }[res.status] || 'Gemini returned an error';
+  return `Gemini HTTP ${res.status}: ${why}${detail ? ` (${detail})` : ''}`;
+}
+
+/** Settings → "Test API key": ask one sample application question with the key/model typed in the
+ *  dashboard (saved or not), using a small slice of the profile. Ignores the "use Gemini" switches. */
+async function testGemini(msg) {
+  const settings = await getSettings();
+  const key = String(msg.key || settings.geminiKey || '').trim();
+  const model = String(msg.model || settings.geminiModel || 'gemini-2.0-flash').trim();
+  if (!key) throw new Error('Enter a Gemini API key first.');
+  const { profile } = await chrome.storage.local.get('profile');
+  const p = profile || {};
+  const brief = {
+    name: p.personal?.fullName || p.personal?.firstName || '',
+    headline: p.personal?.headline || '',
+    skills: p.job?.skills || '',
+    experience: (p.experience || []).slice(0, 3).map((e) => `${e.title} at ${e.company}`),
+  };
+  const question = 'Why are you a good fit for a Software Developer role?';
+  const prompt = `You are filling a job application form for this candidate: ${JSON.stringify(brief)}.\n` +
+    `Answer the form question "${question}" in at most 2 sentences, using only facts above.`;
+  const started = Date.now();
+  const answer = await callGemini(key, model, [{ text: prompt }]);
+  if (!answer) throw new Error('Gemini replied, but with an empty answer.');
+  return { model, question, answer, ms: Date.now() - started };
 }
 
 // ---- message router --------------------------------------------------------
@@ -309,6 +351,7 @@ const handlers = {
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
   GEMINI: (msg) => askGemini(msg.prompt, !!msg.json, msg.resume),
+  TEST_GEMINI: (msg) => testGemini(msg),
   // The ambient (auto-fill-on-open) content script asks whether this tab is the one the queue is
   // driving. If it is, the auto script stands down and lets the queue fill it (no double-fill).
   // "Scan & fill this page" from the popup: fill the active tab on demand, whatever page it is.
@@ -357,7 +400,7 @@ const handlers = {
   },
 };
 
-const UNLOCKED = new Set(['GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
+const UNLOCKED = new Set(['GEMINI', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
 
 // ---- keyboard macros -------------------------------------------------------
 // Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue

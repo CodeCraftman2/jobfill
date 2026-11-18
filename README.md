@@ -86,7 +86,7 @@ Generic forms, Google Forms (question headings, ARIA radios/listboxes), Greenhou
 
 ## Settings
 
-Overwrite existing values · reuse the same tab · Gemini on/off + key + model. **Clear all data** wipes everything.
+Overwrite existing values · reuse the same tab · Gemini on/off + key + model. **Test API key** asks Gemini one sample form question with the key and model as typed (saved or not) and shows the answer, or why it failed: invalid key, unknown model, or quota. **Clear all data** wipes everything.
 
 ## Testing
 

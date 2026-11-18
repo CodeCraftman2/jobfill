@@ -344,6 +344,21 @@ $('addCategory').onclick = () => {
   saveResumes();
 };
 $('jobsFile').onchange = (e) => { const f = e.target.files[0]; if (f) fileLabel('jobsFile', f.name); onJobs(f); };
+$('testGemini').onclick = async () => {
+  const btn = $('testGemini');
+  btn.disabled = true;
+  setStatus('geminiTestStatus', 'Asking Gemini a sample question…', false);
+  try {
+    const res = await send('TEST_GEMINI', { key: $('geminiKey').value.trim(), model: $('geminiModel').value.trim() });
+    if (!res || !res.ok) throw new Error((res && res.error) || 'No reply from the extension.');
+    const { model, question, answer, ms } = res.result;
+    setStatus('geminiTestStatus', `Works with ${model} (${(ms / 1000).toFixed(1)} s). Q: "${question}" A: ${answer}`, true);
+  } catch (err) {
+    setStatus('geminiTestStatus', `Test failed: ${err.message || err}`, false);
+  } finally {
+    btn.disabled = false;
+  }
+};
 $('start').onclick = () => send('START');
 $('pause').onclick = () => send('PAUSE');
 $('exportXlsx').onclick = () => exportAs('xlsx');
