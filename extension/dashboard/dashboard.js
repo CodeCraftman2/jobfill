@@ -5,7 +5,9 @@ const { validateProfile } = JobFillSchema;
 const { STATUSES, rowsFromAoa, aoaFromQueue, exportName } = JobFillJobs;
 
 const MAX_RESUME_BYTES = 2 * 1024 * 1024;
-const SETTING_DEFAULTS = { autoFillOnOpen: true, overwrite: false, sameTab: false, geminiEnabled: false, geminiKey: '', geminiModel: 'gemini-2.0-flash', learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiResume: false, geminiPlan: false };
+const SETTING_DEFAULTS = { autoFillOnOpen: true, overwrite: false, sameTab: false, geminiEnabled: false, geminiKey: '', geminiModel: 'gemini-3.8-flash', aiProvider: 'gemini', kimiKey: '', kimiModel: 'kimi-k2-turbo-preview', kimiBaseUrl: 'https://api.moonshot.ai/v1', kimiRpm: 3,
+  ollamaModel: 'qwen3.5:4b', ollamaBaseUrl: 'http://localhost:11434/v1', customBaseUrl: '', customKey: '', customModel: '', customRpm: 60, learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiResume: false, geminiPlan: false,
+  syncEnabled: true, syncUrl: 'http://127.0.0.1:47321' };
 
 const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
 
@@ -297,16 +299,28 @@ function renderLearned(list) {
 
 // ---- settings --------------------------------------------------------------
 
-const SETTING_FIELDS = ['autoFillOnOpen', 'overwrite', 'sameTab', 'learnPrompt', 'learnAuto', 'fuzzyResume', 'geminiEnabled', 'geminiResume', 'geminiPlan', 'geminiKey', 'geminiModel'];
+const SETTING_FIELDS = ['autoFillOnOpen', 'overwrite', 'sameTab', 'learnPrompt', 'learnAuto', 'fuzzyResume', 'geminiEnabled', 'geminiResume', 'geminiPlan',
+  'aiProvider', 'geminiKey', 'geminiModel', 'kimiKey', 'kimiModel', 'kimiBaseUrl', 'kimiRpm',
+  'ollamaModel', 'ollamaBaseUrl', 'customBaseUrl', 'customKey', 'customModel', 'customRpm', 'syncEnabled', 'syncUrl'];
+const PROVIDER_NAMES = { gemini: 'Gemini', kimi: 'Kimi', ollama: 'Ollama', custom: 'the custom API' };
+
+/** Show only the selected provider's key/model fields. */
+function showProvider() {
+  const provider = $('aiProvider').value;
+  for (const el of document.querySelectorAll('[data-provider]')) el.hidden = el.dataset.provider !== provider;
+}
 
 function renderSettings(settings) {
   const s = { ...SETTING_DEFAULTS, ...(settings || {}) };
+  if (String(s.geminiModel).trim() === 'gemini-2.0-flash') s.geminiModel = SETTING_DEFAULTS.geminiModel; // retired by Google
+  if (String(s.ollamaModel).trim() === 'gemma3:4b') s.ollamaModel = SETTING_DEFAULTS.ollamaModel; // earlier default
   fuzzyOn = s.fuzzyResume !== false;
   for (const key of SETTING_FIELDS) {
     const el = $(key);
     if (el.type === 'checkbox') el.checked = s[key];
     else el.value = s[key];
   }
+  showProvider();
 }
 
 async function saveSettings() {
@@ -315,8 +329,10 @@ async function saveSettings() {
     const el = $(key);
     settings[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
   }
-  settings.geminiModel = settings.geminiModel || SETTING_DEFAULTS.geminiModel;
+  for (const key of ['geminiModel', 'kimiModel', 'kimiBaseUrl', 'ollamaModel', 'ollamaBaseUrl', 'syncUrl']) settings[key] = settings[key] || SETTING_DEFAULTS[key];
+  for (const key of ['kimiRpm', 'customRpm']) settings[key] = Math.max(1, Math.round(Number(settings[key]))) || SETTING_DEFAULTS[key];
   await chrome.storage.local.set({ settings });
+  showProvider();
 }
 
 // ---- wiring ----------------------------------------------------------------
@@ -347,14 +363,37 @@ $('jobsFile').onchange = (e) => { const f = e.target.files[0]; if (f) fileLabel(
 $('testGemini').onclick = async () => {
   const btn = $('testGemini');
   btn.disabled = true;
-  setStatus('geminiTestStatus', 'Asking Gemini a sample question…', false);
+  const provider = $('aiProvider').value;
+  const wait = { kimi: ' (on a low rate limit this can wait up to a minute for a free slot)', ollama: ' (the first answer can take a minute while the model loads)' }[provider] || '';
+  setStatus('geminiTestStatus', `Asking ${PROVIDER_NAMES[provider]} a sample question…${wait}`, false);
+  // the provider's fields as typed, saved or not: <provider>Key / Model / BaseUrl / Rpm
+  const typed = { provider };
+  for (const field of ['Key', 'Model', 'BaseUrl', 'Rpm']) {
+    const el = document.getElementById(provider + field);
+    if (el) typed[field[0].toLowerCase() + field.slice(1)] = field === 'Rpm' ? Number(el.value) : el.value.trim();
+  }
   try {
-    const res = await send('TEST_GEMINI', { key: $('geminiKey').value.trim(), model: $('geminiModel').value.trim() });
+    const res = await send('TEST_AI', typed);
     if (!res || !res.ok) throw new Error((res && res.error) || 'No reply from the extension.');
     const { model, question, answer, ms } = res.result;
     setStatus('geminiTestStatus', `Works with ${model} (${(ms / 1000).toFixed(1)} s). Q: "${question}" A: ${answer}`, true);
   } catch (err) {
     setStatus('geminiTestStatus', `Test failed: ${err.message || err}`, false);
+  } finally {
+    btn.disabled = false;
+  }
+};
+$('testSync').onclick = async () => {
+  const btn = $('testSync');
+  btn.disabled = true;
+  setStatus('syncStatus', 'Contacting JobAI…', false);
+  try {
+    const res = await send('TEST_SYNC', { url: $('syncUrl').value.trim() });
+    if (!res || !res.ok) throw new Error((res && res.error) || 'No reply from the extension.');
+    const { kbDir, sent } = res.result;
+    setStatus('syncStatus', `Connected. JobAI keeps your history in ${kbDir}.${sent ? ` Sent ${sent} queued item(s).` : ''}`, true);
+  } catch (err) {
+    setStatus('syncStatus', `Not connected: ${err.message || err}`, false);
   } finally {
     btn.disabled = false;
   }

@@ -185,3 +185,228 @@ test('background: TEST_GEMINI explains a bad key, an unknown model and a missing
     globalThis.fetch = realFetch;
   }
 });
+
+// ---- Kimi (Moonshot) provider and its request queue ----------------------------
+
+const kimiOk = (text) => ({ ok: true, json: async () => ({ choices: [{ message: { content: text } }] }) });
+
+test('background: Kimi is called OpenAI-style with a bearer key, JSON mode and no PDF', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'kimi', kimiKey: 'SK-KIMI', kimiModel: 'kimi-test', kimiRpm: 600 } });
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  try {
+    globalThis.fetch = async (url, init) => { seen.push({ url, init }); return kimiOk(' {"answers":{}} '); };
+    const res = await send({ type: 'GEMINI', prompt: 'p', json: true, resume: { base64: 'QUJD', type: 'application/pdf' } });
+    assert.equal(res.ok, true);
+    assert.equal(res.result, '{"answers":{}}');
+    assert.equal(seen[0].url, 'https://api.moonshot.ai/v1/chat/completions');
+    assert.equal(seen[0].init.headers.Authorization, 'Bearer SK-KIMI');
+    const body = JSON.parse(seen[0].init.body);
+    assert.equal(body.model, 'kimi-test');
+    assert.deepEqual(body.messages, [{ role: 'user', content: 'p' }]);
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: with Kimi selected, pages learn a key exists but never see it', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'kimi', kimiKey: 'SK-KIMI' } });
+  onUpdated(1, { status: 'complete' });
+  await settle();
+  assert.equal(filled().settings.kimiKey, undefined);
+  assert.equal(filled().settings.geminiHasKey, true);
+});
+
+test('background: the Kimi queue runs one request at a time, spaced by the RPM', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'kimi', kimiKey: 'K', kimiRpm: 120 } }); // 500 ms + margin
+  const realFetch = globalThis.fetch;
+  const starts = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  try {
+    globalThis.fetch = async () => {
+      starts.push(Date.now());
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await new Promise((r) => setTimeout(r, 50));
+      inFlight--;
+      return kimiOk('ok');
+    };
+    const results = await Promise.all([1, 2, 3].map(() => send({ type: 'GEMINI', prompt: 'p' })));
+    assert.ok(results.every((r) => r.ok && r.result === 'ok'));
+    assert.equal(maxInFlight, 1);
+    assert.ok(starts[1] - starts[0] >= 700, `gap was ${starts[1] - starts[0]} ms`);
+    assert.ok(starts[2] - starts[1] >= 700, `gap was ${starts[2] - starts[1]} ms`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: Kimi retries a rate-limit 429 but not an out-of-balance 429', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'kimi', kimiKey: 'K', kimiRpm: 600 } });
+  const realFetch = globalThis.fetch;
+  let n = 0;
+  try {
+    globalThis.fetch = async () => (++n === 1
+      ? { ok: false, status: 429, headers: { get: () => null }, json: async () => ({ error: { type: 'rate_limit_reached_error', message: 'max RPM 3' } }) }
+      : kimiOk('second try'));
+    let res = await send({ type: 'GEMINI', prompt: 'p' });
+    assert.equal(res.result, 'second try');
+    assert.equal(n, 2);
+
+    n = 0;
+    globalThis.fetch = async () => { n++; return { ok: false, status: 429, json: async () => ({ error: { type: 'exceeded_current_quota_error', message: 'Your account balance is insufficient' } }) }; };
+    res = await send({ type: 'TEST_AI', provider: 'kimi', key: 'K' });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /Kimi HTTP 429: the account is out of balance/);
+    assert.equal(n, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: TEST_AI uses the typed Kimi settings and explains a bad key', async () => {
+  seed({ settings: { geminiEnabled: false } });
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  try {
+    globalThis.fetch = async (url, init) => { seen.push({ url, init }); return kimiOk('A good fit.'); };
+    let res = await send({ type: 'TEST_AI', provider: 'kimi', key: 'TYPED', model: 'kimi-x', baseUrl: 'https://api.moonshot.cn/v1/', rpm: 600 });
+    assert.equal(res.ok, true);
+    assert.equal(res.result.provider, 'kimi');
+    assert.equal(res.result.model, 'kimi-x');
+    assert.equal(seen[0].url, 'https://api.moonshot.cn/v1/chat/completions');
+    globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'Invalid Authentication' } }) });
+    res = await send({ type: 'TEST_AI', provider: 'kimi', key: 'BAD', rpm: 600 });
+    assert.match(res.error, /Kimi HTTP 401: the API key is not valid/);
+    res = await send({ type: 'TEST_AI', provider: 'kimi', key: '' });
+    assert.match(res.error, /Enter a Kimi API key/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: Ollama needs no key, sends no auth header, and explains origin and missing-model errors', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'ollama' } });
+  onUpdated(1, { status: 'complete' });
+  await settle();
+  assert.equal(filled().settings.geminiHasKey, true, 'a local model counts as set up');
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  try {
+    const ollamaOk = (content) => ({ ok: true, status: 200, json: async () => ({ message: { role: 'assistant', content } }) });
+    globalThis.fetch = async (url, init) => { seen.push({ url, init }); return ollamaOk('<think>hmm</think>Local answer'); };
+    let res = await send({ type: 'GEMINI', prompt: 'p' });
+    assert.equal(res.result, 'Local answer', 'inline thinking is stripped');
+    assert.equal(seen[0].url, 'http://localhost:11434/api/chat', 'the native API, not /v1');
+    assert.equal(seen[0].init.headers.Authorization, undefined);
+    let body = JSON.parse(seen[0].init.body);
+    assert.equal(body.model, 'qwen3.5:4b');
+    assert.equal(body.stream, false);
+    assert.equal(body.think, false, 'thinking is switched off');
+    assert.equal(body.options.num_ctx, 4096);
+    assert.equal(body.format, undefined);
+    res = await send({ type: 'GEMINI', prompt: 'p', json: true });
+    assert.equal(JSON.parse(seen[1].init.body).format, 'json');
+
+    // A model with no thinking mode rejects the flag; the request is repeated without it.
+    seen.length = 0;
+    globalThis.fetch = async (url, init) => {
+      seen.push({ url, init });
+      if (seen.length === 1) {
+        const r = { ok: false, status: 400, json: async () => ({ error: '"gemma3:4b" does not support thinking' }) };
+        return { ...r, clone: () => r };
+      }
+      return ollamaOk('Plain answer');
+    };
+    res = await send({ type: 'TEST_AI', provider: 'ollama', model: 'gemma3:4b' });
+    assert.equal(seen.length, 2);
+    body = JSON.parse(seen[1].init.body);
+    assert.equal(body.think, undefined);
+
+    // An earlier saved default moves to the current one.
+    seed({ settings: { geminiEnabled: true, aiProvider: 'ollama', ollamaModel: 'gemma3:4b' } });
+    seen.length = 0;
+    globalThis.fetch = async (url, init) => { seen.push({ url, init }); return ollamaOk('x'); };
+    await send({ type: 'GEMINI', prompt: 'p' });
+    assert.equal(JSON.parse(seen[0].init.body).model, 'qwen3.5:4b');
+    globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => { throw new Error('empty'); } });
+    res = await send({ type: 'TEST_AI', provider: 'ollama' });
+    assert.match(res.error, /OLLAMA_ORIGINS=chrome-extension:\/\/\*/);
+    globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({ error: 'model "qwen9" not found, try pulling it first' }) });
+    res = await send({ type: 'TEST_AI', provider: 'ollama', model: 'qwen9' });
+    assert.match(res.error, /ollama pull qwen9/);
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    res = await send({ type: 'TEST_AI', provider: 'ollama' });
+    assert.match(res.error, /Start the Ollama app/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: a custom OpenAI-compatible provider needs a base URL and model; its key is never sent to pages', async () => {
+  seed({ settings: { geminiEnabled: true, aiProvider: 'custom', customKey: 'SK-C' } });
+  onUpdated(1, { status: 'complete' });
+  await settle();
+  assert.equal(filled().settings.geminiHasKey, false, 'no base URL or model yet');
+  assert.equal(filled().settings.customKey, undefined);
+  let res = await send({ type: 'TEST_AI', provider: 'custom' });
+  assert.match(res.error, /Enter the Custom AI base URL and model/);
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  try {
+    globalThis.fetch = async (url, init) => { seen.push({ url, init }); return kimiOk('ok'); };
+    res = await send({ type: 'TEST_AI', provider: 'custom', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' });
+    assert.equal(res.ok, true);
+    assert.equal(seen[0].url, 'https://api.deepseek.com/v1/chat/completions');
+    assert.equal(seen[0].init.headers.Authorization, 'Bearer SK-C', 'falls back to the saved key');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: finished applications and saved answers go to JobAI, and wait in an outbox while it is closed', async () => {
+  seed({ role: 'Lead Generation Executive', settings: { syncEnabled: true } });
+  store.queue.running = false;
+  const realFetch = globalThis.fetch;
+  const posts = [];
+  try {
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); }; // JobAI closed
+    await send({ type: 'NEXT', notes: '' });
+    await send({ type: 'LEARN', items: [{ label: 'Expected salary', value: '25000' }, { label: 'blank', value: '' }] });
+    await settle();
+    assert.equal(store.syncOutbox.applications.length, 1);
+    assert.deepEqual(store.syncOutbox.answers.map((a) => [a.question, a.answer]), [['Expected salary', '25000']]);
+    const app = store.syncOutbox.applications[0];
+    assert.equal(app.title, 'Lead Generation Executive');
+    assert.equal(app.status, 'Applied');
+    assert.match(app.appliedOn, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(app.applied_on, undefined);
+
+    globalThis.fetch = async (url, init) => {
+      posts.push({ url, init });
+      return { ok: true, status: 200, json: async () => (String(url).endsWith('/v1/health') ? { ok: true, kbDir: 'X:/kb' } : { ok: true }) };
+    };
+    const res = await send({ type: 'TEST_SYNC' });
+    assert.equal(res.ok, true, res.error);
+    assert.deepEqual(res.result, { kbDir: 'X:/kb', sent: 2 });
+    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health', 'http://127.0.0.1:47321/v1/applications', 'http://127.0.0.1:47321/v1/answers']);
+    assert.equal(JSON.parse(posts[1].init.body).items[0].title, 'Lead Generation Executive');
+    assert.deepEqual(store.syncOutbox, { applications: [], answers: [] });
+
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    const down = await send({ type: 'TEST_SYNC' });
+    assert.match(down.error, /JobAI is not running at http:\/\/127\.0\.0\.1:47321/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('background: nothing is sent to JobAI when sharing is off', async () => {
+  seed({ settings: { syncEnabled: false } });
+  store.queue.running = false;
+  await send({ type: 'LEARN', items: [{ label: 'Notice period', value: 'Immediate' }] });
+  await settle();
+  assert.equal(calls.fetch.some((c) => String(c.url).includes('47321')), false);
+  assert.equal(store.syncOutbox.answers.length, 1, 'kept, in case sharing is turned on later');
+});
