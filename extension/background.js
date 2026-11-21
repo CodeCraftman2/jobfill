@@ -297,7 +297,7 @@ function callAi(cfg, prompt, json = false, resume = null) {
 }
 
 // ---- sharing with the JobAI desktop app (optional, local only) ------------------
-// Finished applications and saved answers go to JobAI's sync service on this PC
+// Your profile, finished applications and saved answers go to JobAI's sync service on this PC
 // (in JobAI: src/services/sync.server.js), so its interview answers know your
 // history. Items wait in an outbox while JobAI is closed and are sent on the next event.
 
@@ -335,6 +335,20 @@ function flushSync(url) {
     const settings = await getSettings();
     if (!settings.syncEnabled && !url) return 0;
     let sent = 0;
+    // The profile goes whenever it differs from the copy JobAI last received.
+    const { profile, syncProfileSent = '' } = await chrome.storage.local.get(['profile', 'syncProfileSent']);
+    const profileJson = profile ? JSON.stringify(profile) : '';
+    if (profileJson && profileJson !== syncProfileSent) {
+      const res = await fetch(`${syncBase(settings, url)}/v1/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`JobAI answered ${res.status}`);
+      await chrome.storage.local.set({ syncProfileSent: profileJson });
+      sent++;
+    }
     for (const kind of SYNC_KINDS) {
       const { syncOutbox = {} } = await chrome.storage.local.get('syncOutbox');
       const items = syncOutbox[kind] || [];
@@ -707,5 +721,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // async response
 });
 
-// Send anything queued while JobAI was closed.
+// Send anything queued while JobAI was closed, and a profile you just edited.
+if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.profile) flushSync().catch(() => {}); });
 if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { flushSync().catch(() => {}); });

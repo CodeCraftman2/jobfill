@@ -389,10 +389,19 @@ test('background: finished applications and saved answers go to JobAI, and wait 
     };
     const res = await send({ type: 'TEST_SYNC' });
     assert.equal(res.ok, true, res.error);
-    assert.deepEqual(res.result, { kbDir: 'X:/kb', sent: 2 });
-    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health', 'http://127.0.0.1:47321/v1/applications', 'http://127.0.0.1:47321/v1/answers']);
-    assert.equal(JSON.parse(posts[1].init.body).items[0].title, 'Lead Generation Executive');
+    assert.deepEqual(res.result, { kbDir: 'X:/kb', sent: 3 }, 'profile, application, answer');
+    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health', 'http://127.0.0.1:47321/v1/profile', 'http://127.0.0.1:47321/v1/applications', 'http://127.0.0.1:47321/v1/answers']);
+    assert.equal(JSON.parse(posts[1].init.body).profile.personal.firstName, 'A');
+    assert.equal(JSON.parse(posts[2].init.body).items[0].title, 'Lead Generation Executive');
     assert.deepEqual(store.syncOutbox, { applications: [], answers: [] });
+
+    // An unchanged profile is not sent again; an edited one is.
+    posts.length = 0;
+    await send({ type: 'TEST_SYNC' });
+    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health']);
+    store.profile.personal.firstName = 'B';
+    await send({ type: 'TEST_SYNC' });
+    assert.equal(JSON.parse(posts[2].init.body).profile.personal.firstName, 'B');
 
     globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
     const down = await send({ type: 'TEST_SYNC' });
