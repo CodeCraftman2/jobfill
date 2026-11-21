@@ -394,3 +394,19 @@ test('resumes (fuzzy): similar-meaning titles follow the matching resume; ties a
   assert.equal(hit('Revenue Associate', { fuzzy: false }).reason, 'default'); // switch it off
   assert.equal(hit('Sales Executive').reason, 'rule "sales"'); // exact rules always come first
 });
+
+test('memory: relatedLearned ranks saved answers by shared words and pads with writing samples', () => {
+  const learned = [
+    { label: 'Why do you want to join us?', answer: 'I want to grow in a product team where I can own features end to end.' },
+    { label: 'Expected salary per month', answer: '35000' },
+    { label: 'Notice period', answer: '30 days' },
+    { label: 'Why do you want to leave your current job?', answer: 'I am looking for broader scope and to learn modern backend systems at scale.' },
+  ];
+  const got = M.relatedLearned(['What is your expected monthly salary?'], learned);
+  assert.equal(got[0].question, 'Expected salary per month');
+  assert.ok(!got.some((g) => g.question === 'Notice period'), 'unrelated short answers are not padded in');
+  assert.ok(got.length >= 3, 'longer answers are added as writing samples');
+  assert.deepEqual(M.relatedLearned([], []), []);
+  const long = M.relatedLearned(['Why join?'], [{ label: 'Why join us', answer: 'x'.repeat(1000) }]);
+  assert.equal(long[0].answer.length, 400);
+});

@@ -114,15 +114,51 @@
       <label><input type="checkbox" id="learnPrompt"> Offer to remember answers I type into fields JobFill could not fill</label>
       <label><input type="checkbox" id="learnAuto"> Save them without asking (not recommended)</label>
       <label><input type="checkbox" id="fuzzyResume"> Match similar job titles to a resume (offline, no data leaves this browser)</label>
-      <label><input type="checkbox" id="geminiResume"> Ask Gemini to choose the resume when no rule matches (sends the job title and resume names to Google)</label>
-      <label><input type="checkbox" id="geminiPlan"> Let Gemini suggest answers for fields JobFill could not fill, e.g. a dropdown with no "0" (sends those fields' labels and options, your profile, the selected PDF resume and the job title to Google)</label>
-      <label><input type="checkbox" id="geminiEnabled"> Use Gemini for unmatched open-ended questions (sends your profile and the selected PDF resume to Google)</label>
+      <label><input type="checkbox" id="geminiResume"> Ask the AI to choose the resume when no rule matches (sends the job title and resume names to the AI provider)</label>
+      <label><input type="checkbox" id="geminiPlan"> Let the AI suggest answers for fields JobFill could not fill, e.g. a dropdown with no "0" (sends those fields' labels and options, your profile, the selected PDF resume (Gemini only) and the job title to the AI provider)</label>
+      <label><input type="checkbox" id="geminiEnabled"> Use the AI for unmatched open-ended questions (sends your profile, and the selected PDF resume (Gemini only), to the AI provider)</label>
     </div>
-    <div class="setline"><label>Gemini API key <input type="password" id="geminiKey" autocomplete="off" placeholder="your own free-tier key"></label></div>
-    <div class="setline"><label>Gemini model <input type="text" id="geminiModel" placeholder="gemini-2.0-flash"></label></div>
+    <div class="setline"><label>AI provider <select id="aiProvider">
+      <option value="gemini">Gemini (Google)</option>
+      <option value="kimi">Kimi (Moonshot AI)</option>
+      <option value="ollama">Ollama (free, runs on this PC)</option>
+      <option value="custom">Other OpenAI-compatible API (DeepSeek, Groq, OpenRouter, LM Studio…)</option>
+    </select></label></div>
+    <p class="hint">Whichever you pick, JobFill sends it your most similar saved answers (see Learned answers) with each question, and offers to remember the AI's answers you keep. That memory stays in this browser, so it carries over if you switch providers.</p>
+    <div data-provider="gemini">
+      <div class="setline"><label>Gemini API key <input type="password" id="geminiKey" autocomplete="off" placeholder="your own free-tier key"></label></div>
+      <div class="setline"><label>Gemini model <input type="text" id="geminiModel" placeholder="gemini-3.8-flash"></label></div>
+    </div>
+    <div data-provider="kimi" hidden>
+      <div class="setline"><label>Kimi API key <input type="password" id="kimiKey" autocomplete="off" placeholder="from platform.moonshot.ai"></label></div>
+      <div class="setline"><label>Kimi model <input type="text" id="kimiModel" placeholder="kimi-k2-turbo-preview"></label></div>
+      <div class="setline"><label>API base URL <input type="text" id="kimiBaseUrl" placeholder="https://api.moonshot.ai/v1"></label>
+        <span class="hint">Use https://api.moonshot.cn/v1 for a key from platform.moonshot.cn.</span></div>
+      <div class="setline"><label>Requests per minute <input type="number" id="kimiRpm" min="1" max="1000" step="1" placeholder="3"></label>
+        <span class="hint">Your tier's RPM (free tier: 3). JobFill sends one request at a time and spaces them out to match; a request that would wait over 2 minutes is skipped. The resume PDF is not sent to Kimi.</span></div>
+    </div>
+    <div data-provider="ollama" hidden>
+      <p class="hint">Install Ollama from ollama.com, run <code>ollama pull qwen3.5:4b</code>, and set the environment variable <code>OLLAMA_ORIGINS=chrome-extension://*</code> (then restart Ollama) so it accepts requests from this extension. Nothing leaves your PC. The resume PDF is not sent; answers come from your profile and saved answers.</p>
+      <div class="setline"><label>Ollama model <input type="text" id="ollamaModel" placeholder="qwen3.5:4b"></label></div>
+      <div class="setline"><label>Ollama URL <input type="text" id="ollamaBaseUrl" placeholder="http://localhost:11434/v1"></label></div>
+    </div>
+    <div data-provider="custom" hidden>
+      <div class="setline"><label>API base URL <input type="text" id="customBaseUrl" placeholder="https://api.deepseek.com/v1"></label>
+        <span class="hint">The part before /chat/completions.</span></div>
+      <div class="setline"><label>API key <input type="password" id="customKey" autocomplete="off" placeholder="leave blank if the server needs none"></label></div>
+      <div class="setline"><label>Model <input type="text" id="customModel" placeholder="as named by the provider"></label></div>
+      <div class="setline"><label>Requests per minute <input type="number" id="customRpm" min="1" max="1000" step="1" placeholder="60"></label></div>
+    </div>
     <div class="setline"><button id="testGemini" type="button">Test API key</button>
-      <span class="hint">Asks Gemini one sample form question (sends your name, headline, skills and job titles to Google).</span></div>
+      <span class="hint">Asks the selected provider one sample form question (sends your name, headline, skills and job titles to it).</span></div>
     <p id="geminiTestStatus" class="status"></p>
+    <h3>Share with JobAI</h3>
+    <div class="setgrid">
+      <label><input type="checkbox" id="syncEnabled"> Send each finished application and each saved answer to the JobAI app on this PC, so its interview answers know your history (stays on this PC; queued while JobAI is closed)</label>
+    </div>
+    <div class="setline"><label>JobAI sync URL <input type="text" id="syncUrl" placeholder="http://127.0.0.1:47321"></label>
+      <button id="testSync" type="button">Test connection</button></div>
+    <p id="syncStatus" class="status"></p>
     <button id="clearAll" class="warn">Clear all data</button>
   </section>
 
