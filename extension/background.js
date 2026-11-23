@@ -16,15 +16,28 @@ const DEFAULT_SETTINGS = {
   sameTab: false,
   geminiEnabled: false,
   geminiKey: '',
-  geminiModel: 'gemini-2.0-flash',
+  geminiModel: 'gemini-3.8-flash',
+  aiProvider: 'gemini', // 'gemini' or 'kimi' (Moonshot AI); the geminiEnabled/Resume/Plan switches apply to either
+  kimiKey: '',
+  kimiModel: 'kimi-k2-turbo-preview',
+  kimiBaseUrl: 'https://api.moonshot.ai/v1', // https://api.moonshot.cn/v1 for keys made on the China platform
+  kimiRpm: 3, // requests per minute the key allows (Moonshot free tier: 3, one at a time)
+  ollamaBaseUrl: 'http://localhost:11434/v1', // a model running on this PC (free, private, no rate limit)
+  ollamaModel: 'qwen3.5:4b', // fits a 4 GB GPU; good at JSON with thinking off
+  customBaseUrl: '', // any OpenAI-compatible API: DeepSeek, Groq, OpenRouter, LM Studio...
+  customKey: '',
+  customModel: '',
+  customRpm: 60,
   learnPrompt: true, // offer to remember answers the user types
   learnAuto: false, // save them without asking
   fuzzyResume: true, // match similar job titles to a resume (offline)
   geminiResume: false, // let Gemini pick a resume when nothing else matches
   geminiPlan: false, // let Gemini suggest answers for fields the extension could not fill
+  syncEnabled: true, // send finished applications and saved answers to the JobAI app on this PC
+  syncUrl: 'http://127.0.0.1:47321',
   autoFillOnOpen: true, // fill any job application form the moment you open it, like a password manager
 };
-const MAX_LEARNED = 500;
+const MAX_LEARNED = 2000; // about 1 MB at most; the extension has unlimitedStorage
 const EMPTY_QUEUE = { headers: [], rows: [], currentIndex: -1, activeTabId: null, running: false };
 
 // ---- storage helpers -------------------------------------------------------
@@ -44,9 +57,17 @@ async function getQueue() {
 
 const saveQueue = (queue) => chrome.storage.local.set({ queue });
 
+// Models Google has shut down; a saved one is swapped for the current default.
+const RETIRED_MODELS = ['gemini-2.0-flash'];
+// Earlier Ollama defaults, saved by the dashboard before anyone chose a model; moved to the current one.
+const OLD_OLLAMA_DEFAULTS = ['gemma3:4b'];
+
 async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  const merged = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  if (RETIRED_MODELS.includes(String(merged.geminiModel).trim())) merged.geminiModel = DEFAULT_SETTINGS.geminiModel;
+  if (OLD_OLLAMA_DEFAULTS.includes(String(merged.ollamaModel).trim())) merged.ollamaModel = DEFAULT_SETTINGS.ollamaModel;
+  return merged;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -117,6 +138,7 @@ async function finishCurrent(status, note) {
     appendNote(row, note);
   }
   await saveQueue(queue);
+  if (row) await queueSync('applications', [syncApplication(row)]);
   if (queue.running) await openNext(queue);
 }
 
@@ -133,7 +155,7 @@ async function geminiChooseResume(row, resumes, rules) {
   const options = resumes
     .map((r) => `- ${r.label}: ${rules.filter((x) => x.resumeId === r.id).map((x) => x.keywords).join('; ').slice(0, 300) || 'general roles'}`)
     .join('\n');
-  const reply = await askGemini(
+  const reply = await askAi(
     'Pick the best resume for this job. Reply with exactly one resume name from the list, or NONE.\n' +
       `Job title: ${hint}\nResumes (name: roles it is used for):\n${options}`
   );
@@ -184,7 +206,7 @@ async function injectAndFill(tabId) {
       target: { tabId, allFrames: true },
       files: CONTENT_FILES,
     });
-    const publicSettings = { ...settings, geminiKey: undefined, geminiHasKey: !!settings.geminiKey };
+    const publicSettings = { ...settings, geminiKey: undefined, kimiKey: undefined, customKey: undefined, geminiHasKey: hasAiKey(settings) };
     await chrome.tabs.sendMessage(tabId, {
       type: 'FILL',
       profile,
@@ -217,29 +239,340 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }).catch((e) => log(e));
 });
 
-// ---- Gemini (optional, user's own key) -------------------------------------
+// ---- AI providers (optional, user's own key) ------------------------------
+// Gemini (Google) or Kimi (Moonshot AI). The geminiEnabled / geminiResume / geminiPlan settings keep
+// their names for stored-data compatibility but switch the selected provider on and off.
 
-/** `resume` ({ base64, type }) is attached as a PDF part so answers can draw on the resume itself. */
-async function askGemini(prompt, json = false, resume = null) {
+const str = (v) => String(v == null ? '' : v).trim();
+
+/** Providers that speak the OpenAI-style /chat/completions API. Settings are stored flat as
+ *  <prefix>Key / <prefix>Model / <prefix>BaseUrl / <prefix>Rpm. A local model is slow on CPU, so it
+ *  gets a long timeout and queue wait; it still runs one request at a time. */
+const CHAT_PROVIDERS = {
+  kimi: { name: 'Kimi', needsKey: true, timeoutMs: 60000, maxWaitMs: 120000 },
+  ollama: { name: 'Ollama', needsKey: false, timeoutMs: 300000, maxWaitMs: 900000, rpm: 1000 },
+  custom: { name: 'Custom AI', needsKey: false, timeoutMs: 120000, maxWaitMs: 180000 },
+};
+
+/** Provider, key and model to use: the saved settings, optionally overridden (Test button, unsaved fields). */
+function aiConfig(settings, over = {}) {
+  const provider = str(over.provider || settings.aiProvider);
+  const chat = CHAT_PROVIDERS[provider];
+  if (chat) {
+    const pick = (field) => str(over[field[0].toLowerCase() + field.slice(1)] || settings[provider + field] || DEFAULT_SETTINGS[provider + field]);
+    return {
+      ...chat, provider, chat: true,
+      key: pick('Key'),
+      model: pick('Model'),
+      baseUrl: pick('BaseUrl').replace(/\/+$/, ''),
+      rpm: chat.rpm || Number(over.rpm || settings[provider + 'Rpm']) || DEFAULT_SETTINGS[provider + 'Rpm'] || 60,
+    };
+  }
+  return {
+    provider: 'gemini', name: 'Gemini', needsKey: true,
+    key: str(over.key || settings.geminiKey),
+    model: str(over.model || settings.geminiModel || DEFAULT_SETTINGS.geminiModel),
+  };
+}
+
+/** The selected provider is configured: a key where one is needed, and a model and URL for the rest. */
+const aiReady = (cfg) => (cfg.needsKey ? !!cfg.key : !!(cfg.model && cfg.baseUrl));
+const hasAiKey = (settings) => aiReady(aiConfig(settings));
+
+/** `resume` ({ base64, type }) is attached as a PDF part for Gemini; Kimi gets the text prompt only. */
+async function askAi(prompt, json = false, resume = null) {
   const settings = await getSettings();
-  if (!settings.geminiEnabled || !settings.geminiKey) return null;
+  const cfg = aiConfig(settings);
+  if (!settings.geminiEnabled || !aiReady(cfg)) return null;
+  return callAi(cfg, prompt, json, resume);
+}
+
+function callAi(cfg, prompt, json = false, resume = null) {
+  if (cfg.chat) return throttle(cfg.name, cfg.rpm, cfg.maxWaitMs, () => callChat(cfg, prompt, json));
   const parts = [{ text: prompt }];
   if (resume && resume.base64 && /pdf/i.test(resume.type || '')) {
     parts.push({ inlineData: { mimeType: 'application/pdf', data: resume.base64 } });
   }
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.geminiModel)}:generateContent`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      ...(json ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
-    }),
-    signal: AbortSignal.timeout(20000),
+  return callGemini(cfg.key, cfg.model, parts, json);
+}
+
+// ---- sharing with the JobAI desktop app (optional, local only) ------------------
+// Your profile, finished applications and saved answers go to JobAI's sync service on this PC
+// (in JobAI: src/services/sync.server.js), so its interview answers know your
+// history. Items wait in an outbox while JobAI is closed and are sent on the next event.
+
+const SYNC_KINDS = ['applications', 'answers'];
+const SYNC_OUTBOX_MAX = 1000;
+let syncing = null;
+
+const syncBase = (settings, url) => str(url || settings.syncUrl || DEFAULT_SETTINGS.syncUrl).replace(/\/+$/, '');
+
+/** One application as JobAI stores it: plain values only, named the same for every sheet. */
+function syncApplication(row) {
+  const out = {};
+  for (const [k, v] of Object.entries(row || {})) {
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+  }
+  const title = str(row.role || row.title) || JobFillResumes.hintText(row);
+  if (title) out.title = title;
+  if (row.applied_on) out.appliedOn = row.applied_on;
+  delete out.applied_on;
+  return out;
+}
+
+async function queueSync(kind, items) {
+  if (!items.length) return;
+  const { syncOutbox = {} } = await chrome.storage.local.get('syncOutbox');
+  syncOutbox[kind] = [...(syncOutbox[kind] || []), ...items].slice(-SYNC_OUTBOX_MAX);
+  await chrome.storage.local.set({ syncOutbox });
+  flushSync().catch((err) => log('sync failed', err));
+}
+
+/** Send what is queued; resolves to the number of items sent. One flush at a time. */
+function flushSync(url) {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    const settings = await getSettings();
+    if (!settings.syncEnabled && !url) return 0;
+    let sent = 0;
+    // The profile goes whenever it differs from the copy JobAI last received.
+    const { profile, syncProfileSent = '' } = await chrome.storage.local.get(['profile', 'syncProfileSent']);
+    const profileJson = profile ? JSON.stringify(profile) : '';
+    if (profileJson && profileJson !== syncProfileSent) {
+      const res = await fetch(`${syncBase(settings, url)}/v1/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`JobAI answered ${res.status}`);
+      await chrome.storage.local.set({ syncProfileSent: profileJson });
+      sent++;
+    }
+    for (const kind of SYNC_KINDS) {
+      const { syncOutbox = {} } = await chrome.storage.local.get('syncOutbox');
+      const items = syncOutbox[kind] || [];
+      if (!items.length) continue;
+      const res = await fetch(`${syncBase(settings, url)}/v1/${kind}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`JobAI answered ${res.status}`);
+      // Drop only what was sent; more may have been queued meanwhile.
+      const now = (await chrome.storage.local.get('syncOutbox')).syncOutbox || {};
+      now[kind] = (now[kind] || []).slice(items.length);
+      await chrome.storage.local.set({ syncOutbox: now });
+      sent += items.length;
+    }
+    return sent;
+  })().finally(() => { syncing = null; });
+  return syncing;
+}
+
+async function testSync(msg) {
+  const settings = await getSettings();
+  const base = syncBase(settings, msg.url);
+  let health;
+  try {
+    const res = await fetch(`${base}/v1/health`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`JobAI answered ${res.status}`);
+    health = await res.json();
+  } catch (err) {
+    throw new Error(err && /answered/.test(err.message) ? err.message : `JobAI is not running at ${base}. Start the JobAI app and try again.`);
+  }
+  const sent = await flushSync(msg.url);
+  return { kbDir: health.kbDir, sent };
+}
+
+// ---- request queue for rate-limited providers --------------------------------
+// Runs one request at a time per provider and spaces their starts 60/rpm seconds apart, so a
+// low-tier key (e.g. 3 requests a minute, concurrency 1) is not refused mid-form. A 429 that
+// means "slow down" is retried after Retry-After; a request that would wait longer than
+// maxWaitMs is dropped (the field simply stays amber) rather than stalling the fill.
+
+const AI_MAX_RETRIES = 2;
+const limiters = {};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function throttle(name, rpm, maxWaitMs, task) {
+  const l = limiters[name] || (limiters[name] = { chain: Promise.resolve(), nextAt: 0 });
+  const gap = Math.ceil(60000 / Math.max(1, rpm)) + 250; // small margin over the provider's window
+  const queuedAt = Date.now();
+  const tooLate = (ms) => Date.now() + ms - queuedAt > maxWaitMs;
+  const run = l.chain.then(async () => {
+    const wait = Math.max(0, l.nextAt - Date.now());
+    if (tooLate(wait)) {
+      throw new Error(`${name} is busy (rate limit: ${rpm} requests a minute); skipped this question.`);
+    }
+    if (wait) await sleep(wait);
+    for (let attempt = 0; ; attempt++) {
+      l.nextAt = Date.now() + gap;
+      try {
+        return await task();
+      } catch (err) {
+        if (err.retryAfterMs == null || attempt >= AI_MAX_RETRIES) throw err;
+        const backoff = Math.max(err.retryAfterMs, gap);
+        if (tooLate(backoff)) throw err;
+        log(`${name} rate-limited; retrying in ${backoff} ms`);
+        await sleep(backoff);
+      }
+    }
   });
-  if (!res.ok) throw new Error('Gemini HTTP ' + res.status);
+  l.chain = run.catch(() => {});
+  return run;
+}
+
+/** One OpenAI-style chat completion (Kimi, Ollama, or a custom endpoint). Throws a readable error on
+ *  failure; a retryable 429 carries `retryAfterMs` for the queue. */
+async function callChat(cfg, prompt, json = false) {
+  const ollama = cfg.provider === 'ollama';
+  let res;
+  try {
+    res = ollama ? await ollamaFetch(cfg, prompt, json, true) : await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [{ role: 'user', content: prompt }],
+        ...(json ? { response_format: { type: 'json_object' } } : {}),
+      }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+    // A model without a thinking mode rejects the `think` flag; ask again without it.
+    if (ollama && res.status === 400) {
+      const body = await res.clone().json().catch(() => ({}));
+      if (/think/i.test(str(body.error))) res = await ollamaFetch(cfg, prompt, json, false);
+    }
+  } catch (err) {
+    if (err && err.name === 'TimeoutError') {
+      throw new Error(`${cfg.name} did not answer within ${cfg.timeoutMs / 1000} seconds` +
+        (cfg.provider === 'ollama' ? '; try a smaller model.' : '; try again.'));
+    }
+    throw new Error(cfg.provider === 'ollama'
+      ? `Could not reach Ollama at ${cfg.baseUrl}. Start the Ollama app (or run "ollama serve") and try again.`
+      : `Could not reach ${cfg.name} (no response from ${cfg.baseUrl}). Check your internet connection, VPN or proxy, and the API base URL.`);
+  }
+  if (!res.ok) throw await chatError(res, cfg);
+  const data = await res.json();
+  // Reasoning models served locally may inline their thinking; keep only the answer.
+  const text = str(ollama ? data.message?.content : data.choices?.[0]?.message?.content).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return text || null;
+}
+
+/** Ollama's own /api/chat (the saved URL may end in /v1, its OpenAI-style path). Unlike /v1 it can
+ *  switch thinking off, which is slow on a laptop GPU and spills text into JSON answers, and cap the
+ *  context so a small model stays inside a 4 GB card. `format: 'json'` constrains the output itself. */
+const OLLAMA_CONTEXT = 4096;
+function ollamaFetch(cfg, prompt, json, thinkOff) {
+  return fetch(`${cfg.baseUrl.replace(/\/v1$/i, '')}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages: [{ role: 'user', content: prompt }],
+      stream: false,
+      ...(thinkOff ? { think: false } : {}),
+      ...(json ? { format: 'json' } : {}),
+      options: { num_ctx: OLLAMA_CONTEXT },
+    }),
+    signal: AbortSignal.timeout(cfg.timeoutMs),
+  });
+}
+
+async function chatError(res, cfg) {
+  let detail = '';
+  let type = '';
+  try {
+    const body = await res.json();
+    const e = typeof body.error === 'string' ? { message: body.error } : body.error || {};
+    ({ message: detail = '', type = '' } = e);
+  } catch { /* body was not JSON */ }
+  const noFunds = res.status === 429 && (/quota/i.test(type) || /balance|quota|recharge|credit/i.test(detail));
+  const hints = {
+    kimi: {
+      401: 'the API key is not valid (keys from platform.moonshot.cn need base URL https://api.moonshot.cn/v1)',
+      404: `the model "${cfg.model}" was not found (check the model list in your Moonshot console)`,
+    },
+    ollama: {
+      403: 'Ollama refused the extension. Set the environment variable OLLAMA_ORIGINS=chrome-extension://* and restart Ollama',
+      404: `the model "${cfg.model}" is not installed. Run: ollama pull ${cfg.model}`,
+    },
+  }[cfg.provider] || {};
+  const why = hints[res.status] || {
+    400: 'the request was rejected',
+    401: 'the API key is not valid',
+    403: 'this key is not allowed to use that model',
+    404: `the model "${cfg.model}" was not found`,
+    429: noFunds ? 'the account is out of balance or quota' : 'rate-limited; JobFill waited and retried but the limit held',
+  }[res.status] || 'the server returned an error';
+  const err = new Error(`${cfg.name} HTTP ${res.status}: ${why}${detail ? ` (${detail})` : ''}`);
+  if (res.status === 429 && !noFunds) {
+    const header = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
+    err.retryAfterMs = header > 0 ? header * 1000 : 0;
+  }
+  return err;
+}
+
+/** One generateContent call. Throws a readable error (bad key, unknown model, quota) on failure. */
+async function callGemini(key, model, parts, json = false) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        ...(json ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (err) {
+    if (err && err.name === 'TimeoutError') throw new Error('Gemini did not answer within 20 seconds; try again.');
+    throw new Error('Could not reach Gemini (no response from generativelanguage.googleapis.com). ' +
+      'Check your internet connection, VPN or proxy, and any ad/privacy blocker that may block Google APIs.');
+  }
+  if (!res.ok) throw new Error(await geminiErrorText(res, model));
   const data = await res.json();
   return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim() || null;
+}
+
+async function geminiErrorText(res, model) {
+  let detail = '';
+  try { detail = ((await res.json()).error || {}).message || ''; } catch { /* body was not JSON */ }
+  const why = {
+    400: /api key/i.test(detail) ? 'the API key is not valid' : 'Google rejected the request',
+    401: 'the API key is not valid',
+    403: 'this key is not allowed to use the Gemini API',
+    404: `the model "${model}" was not found`,
+    429: 'the key is out of quota or rate-limited; try again later',
+  }[res.status] || 'Gemini returned an error';
+  return `Gemini HTTP ${res.status}: ${why}${detail ? ` (${detail})` : ''}`;
+}
+
+/** Settings → "Test API key": ask one sample application question with the provider/key/model typed
+ *  in the dashboard (saved or not), using a small slice of the profile. Ignores the "use AI" switches. */
+async function testAi(msg) {
+  const settings = await getSettings();
+  const cfg = aiConfig(settings, msg);
+  if (!aiReady(cfg)) throw new Error(cfg.needsKey ? `Enter a ${cfg.name} API key first.` : `Enter the ${cfg.name} base URL and model first.`);
+  const { profile } = await chrome.storage.local.get('profile');
+  const p = profile || {};
+  const brief = {
+    name: p.personal?.fullName || p.personal?.firstName || '',
+    headline: p.personal?.headline || '',
+    skills: p.job?.skills || '',
+    experience: (p.experience || []).slice(0, 3).map((e) => `${e.title} at ${e.company}`),
+  };
+  const question = 'Why are you a good fit for a Software Developer role?';
+  const prompt = `You are filling a job application form for this candidate: ${JSON.stringify(brief)}.\n` +
+    `Answer the form question "${question}" in at most 2 sentences, using only facts above.`;
+  const started = Date.now();
+  const answer = await callAi(cfg, prompt);
+  if (!answer) throw new Error(`${cfg.name} replied, but with an empty answer.`);
+  return { provider: cfg.provider, model: cfg.model, question, answer, ms: Date.now() - started };
 }
 
 // ---- message router --------------------------------------------------------
@@ -308,7 +641,9 @@ const handlers = {
     // Sub-frames report to the top frame, which owns the floating panel.
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
-  GEMINI: (msg) => askGemini(msg.prompt, !!msg.json, msg.resume),
+  GEMINI: (msg) => askAi(msg.prompt, !!msg.json, msg.resume), // name kept: content scripts send it
+  TEST_AI: (msg) => testAi(msg),
+  TEST_GEMINI: (msg) => testAi({ ...msg, provider: 'gemini' }),
   // The ambient (auto-fill-on-open) content script asks whether this tab is the one the queue is
   // driving. If it is, the auto script stands down and lets the queue fill it (no double-fill).
   // "Scan & fill this page" from the popup: fill the active tab on demand, whatever page it is.
@@ -344,20 +679,22 @@ const handlers = {
       const answer = String(item.value == null ? '' : item.value).trim();
       const key = JobFillMatcher.normalise(label);
       if (!key || !answer) continue;
-      const entry = { label, answer, saved: today() };
+      const entry = { label, answer, saved: today(), ...(item.source === 'ai' ? { source: 'ai' } : {}) };
       const i = learned.findIndex((l) => JobFillMatcher.normalise(l.label) === key);
       if (i === -1) learned.push(entry);
       else learned[i] = entry;
     }
     await chrome.storage.local.set({ learned: learned.slice(-MAX_LEARNED) });
+    await queueSync('answers', (msg.items || []).map((i) => ({ question: str(i.label), answer: str(i.value), saved: today() })).filter((i) => i.question && i.answer));
   },
+  TEST_SYNC: (msg) => testSync(msg),
   async LEARN_SUGGEST(msg, sender) {
     // Sub-frames offer suggestions to the top frame, which owns the panel.
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
 };
 
-const UNLOCKED = new Set(['GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
+const UNLOCKED = new Set(['GEMINI', 'TEST_AI', 'TEST_SYNC', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
 
 // ---- keyboard macros -------------------------------------------------------
 // Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue
@@ -383,3 +720,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
   return true; // async response
 });
+
+// Send anything queued while JobAI was closed, and a profile you just edited.
+if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.profile) flushSync().catch(() => {}); });
+if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { flushSync().catch(() => {}); });
