@@ -335,10 +335,19 @@ function flushSync(url) {
     const settings = await getSettings();
     if (!settings.syncEnabled && !url) return 0;
     let sent = 0;
-    // The profile goes whenever it differs from the copy JobAI last received.
+    // The profile goes whenever it differs from the copy JobAI last received,
+    // or when JobAI says it has none (reinstalled, or using another knowledge
+    // folder), so a profile sent once is never lost for good.
     const { profile, syncProfileSent = '' } = await chrome.storage.local.get(['profile', 'syncProfileSent']);
     const profileJson = profile ? JSON.stringify(profile) : '';
-    if (profileJson && profileJson !== syncProfileSent) {
+    let sendProfile = !!profileJson && profileJson !== syncProfileSent;
+    if (profileJson && !sendProfile) {
+      const health = await fetch(`${syncBase(settings, url)}/v1/health`, { signal: AbortSignal.timeout(5000) })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+      sendProfile = !!health && health.hasProfile === false;
+    }
+    if (sendProfile) {
       const res = await fetch(`${syncBase(settings, url)}/v1/profile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
