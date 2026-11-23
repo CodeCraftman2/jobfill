@@ -343,6 +343,15 @@
     'based on the career path in the resume (e.g. growth, broader scope, learning). ' +
     'Never invent employers, dates, numbers or achievements. ';
 
+  /** The candidate's own saved answers related to these questions (JobFill's memory), as a prompt section. */
+  function pastAnswers(questions) {
+    const past = M.relatedLearned(questions, ctx.learned);
+    return past.length
+      ? 'ANSWERS THE CANDIDATE GAVE BEFORE (their own facts and wording; reuse them, and prefer them over the profile if they conflict):\n' +
+        JSON.stringify(past) + '\n\n'
+      : '';
+  }
+
   async function askGemini(f) {
     const s = ctx.settings;
     const wordy = f.labelText.trim().split(/\s+/).length >= 4;
@@ -351,6 +360,7 @@
       'You are filling in a job application for the candidate described below. ' + OPEN_ENDED_RULES +
       'Answer the question in first person, plain text, at most 120 words, no preamble.\n\n' +
       'Candidate profile (JSON):\n' + JSON.stringify(ctx.profile) + '\n\n' +
+      pastAnswers([f.labelText]) +
       'Job: ' + [ctx.row.company, ctx.row.role].filter(Boolean).join(' - ') + '\n\n' +
       'Question: ' + f.labelText;
     try {
@@ -395,7 +405,11 @@
 
       const hit = M.resolve(f, ctx);
       let value = hit && hit.value;
-      if (value == null && !ctx.settings.geminiPlan) value = await askGemini(f); // the plan step covers it otherwise
+      let fromAi = false;
+      if (value == null && !ctx.settings.geminiPlan) { // the plan step covers it otherwise
+        value = await askGemini(f);
+        fromAi = value != null;
+      }
       if (value == null) return 'attention';
       const applied = await FILLERS[f.type](f, value);
       if (!applied) {
@@ -407,6 +421,7 @@
         clearField(f); // never leave a value the form refuses
         return 'attention';
       }
+      if (fromAi) offerAiAnswer(f);
       return 'filled';
     } catch (err) {
       log('field failed', f.labelText, err);
@@ -465,6 +480,7 @@
       '- ' + OPEN_ENDED_RULES + '\n\n' +
       'FIELDS:\n' + JSON.stringify(snapshotOf(fields)) + '\n\n' +
       'CANDIDATE PROFILE:\n' + JSON.stringify(ctx.profile) + '\n\n' +
+      pastAnswers(fields.map((f) => f.labelText)) +
       'JOB: ' + [ctx.row.company, ctx.row.role].filter(Boolean).join(' - ')
     );
   }
@@ -492,6 +508,7 @@
       if (!ok) continue;
       handled.add(f.element);
       highlight(f, 'ai');
+      offerAiAnswer(f);
       const at = result.needsAttention.indexOf(f.attnText);
       if (at !== -1) result.needsAttention.splice(at, 1);
       result.filled++;
@@ -787,7 +804,7 @@
     box.append(mk('div', 'Remember for next time?', 'lhead'));
     for (const [key, s] of items) {
       const row = mk('div', '', 'item');
-      row.append(mk('span', s.label.slice(0, 80), 'q'), document.createTextNode(' → '), mk('b', s.value.slice(0, 80)), mk('br'));
+      row.append(mk('span', s.label.slice(0, 80), 'q'), document.createTextNode(s.source === 'ai' ? ' → (AI) ' : ' → '), mk('b', s.value.slice(0, 80)), mk('br'));
       const save = mk('button', 'Save');
       save.onclick = () => saveLearned([s]);
       const no = mk('button', 'Not now');
@@ -812,14 +829,26 @@
     renderLearn();
   }
 
-  function suggest(label, value) {
-    if (ctx.settings.learnAuto) return saveLearned([{ label, value }]);
+  /** `source` 'ai' marks an AI-written answer: it is offered for review, never saved without asking. */
+  function suggest(label, value, source) {
+    if (ctx.settings.learnAuto && source !== 'ai') return saveLearned([{ label, value }]);
     if (IS_TOP) {
-      suggestions.set(M.normalise(label), { label, value });
+      suggestions.set(M.normalise(label), { label, value, source });
       renderLearn();
     } else {
-      chrome.runtime.sendMessage({ type: 'LEARN_SUGGEST', label, value });
+      chrome.runtime.sendMessage({ type: 'LEARN_SUGGEST', label, value, source });
     }
+  }
+
+  /** After the AI fills a field, offer to remember its answer, so JobFill's memory grows from AI
+   *  answers you keep too. Editing the field afterwards replaces the offer with your version. */
+  function offerAiAnswer(f) {
+    if (!ctx || ctx.settings.learnPrompt === false || !['text', 'textarea', 'select', 'radio'].includes(f.type)) return;
+    const label = clean(f.labelText);
+    const value = currentValue(f);
+    if (!M.normalise(label) || label.length < 3 || label.length > 200 || !value || value.length > 1000) return;
+    if (SENSITIVE.test([label, f.name, f.id, f.placeholder].join(' '))) return;
+    suggest(label, value, 'ai');
   }
 
   /** A change the user made (not one of ours): offer to remember the question and answer. */
@@ -1013,7 +1042,7 @@
     } else if (msg.type === 'REFILL') {
       runPass();
     } else if (msg.type === 'LEARN_SUGGEST' && IS_TOP) {
-      suggestions.set(M.normalise(msg.label), { label: msg.label, value: msg.value });
+      suggestions.set(M.normalise(msg.label), { label: msg.label, value: msg.value, source: msg.source });
       renderLearn();
     } else if (msg.type === 'FRAME_RESULT' && IS_TOP) {
       frameResults.set(msg.frame, { filled: msg.filled, total: msg.total, needsAttention: msg.needsAttention, ai: msg.ai || [] });
@@ -1032,6 +1061,13 @@
 
   const ATS = /greenhouse|lever\.co|myworkday|workday|ashbyhq|icims|workable|smartrecruiters|bamboohr|jobvite|recruitee|zohorecruit|teamtailor|breezy|docs\.google\.com\/forms|naukri|indeed|linkedin\.com\/jobs|wellfound|internshala|freshteam|darwinbox|keka|phenom|successfactors|taleo/i;
   const AUTO_DEFAULTS = { overwrite: false, learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiEnabled: false, geminiPlan: false, autoFillOnOpen: true };
+  // Mirrors background.js aiReady(): the selected provider is set up (keys themselves never reach pages).
+  const hasAiKey = (s) => {
+    const has = (v) => !!String(v || '').trim();
+    if (s.aiProvider === 'ollama') return true; // local; base URL and model have defaults
+    if (s.aiProvider === 'custom') return has(s.customBaseUrl) && has(s.customModel);
+    return has(s.aiProvider === 'kimi' ? s.kimiKey : s.geminiKey);
+  };
 
   const pageRole = () => {
     const h = document.querySelector('h1');
@@ -1082,7 +1118,7 @@
       profile: data.profile,
       row,
       headers: [],
-      settings: { ...settings, geminiKey: undefined, geminiHasKey: !!(data.settings && data.settings.geminiKey) },
+      settings: { ...settings, geminiKey: undefined, kimiKey: undefined, customKey: undefined, geminiHasKey: hasAiKey(data.settings || {}) },
       resume,
       learned: data.learned || [],
       rowIndex: 0,

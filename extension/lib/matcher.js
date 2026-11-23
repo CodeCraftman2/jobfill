@@ -267,7 +267,37 @@
     return null;
   }
 
-  const api = { RESERVED_COLUMNS, SYNONYMS, normalise, containsKeyword, resolve, matchLearned, bestOption, truthy, getPath };
+  /**
+   * The saved answers most related to these questions, for an AI prompt: the AI reuses the
+   * candidate's own facts and wording. Ranked by shared meaningful words; when fewer than `minStyle`
+   * are related, the newest longer answers are added as examples of how the candidate writes.
+   * Returns [{ question, answer }].
+   */
+  function relatedLearned(questions, learned, { limit = 12, minStyle = 3, maxChars = 400 } = {}) {
+    const qTokens = (questions || []).map((q) => new Set(sigTokens(q))).filter((s) => s.size);
+    const entries = (learned || []).filter((e) => e && !isBlank(e.answer) && normalise(e.label));
+    const scored = [];
+    entries.forEach((e, i) => {
+      const kt = sigTokens(e.label);
+      let score = 0;
+      for (const qt of qTokens) {
+        const shared = kt.filter((t) => qt.has(t)).length;
+        if (shared) score = Math.max(score, shared / new Set([...kt, ...qt]).size);
+      }
+      if (score >= 0.2) scored.push({ e, score, i });
+    });
+    scored.sort((a, b) => b.score - a.score || b.i - a.i); // ties: newest first
+    const picked = scored.slice(0, limit).map((s) => s.e);
+    if (picked.length < minStyle) {
+      for (let i = entries.length - 1; i >= 0 && picked.length < minStyle; i--) {
+        const e = entries[i];
+        if (!picked.includes(e) && String(e.answer).split(/\s+/).length >= 8) picked.push(e);
+      }
+    }
+    return picked.map((e) => ({ question: String(e.label).slice(0, 200), answer: String(e.answer).slice(0, maxChars) }));
+  }
+
+  const api = { RESERVED_COLUMNS, SYNONYMS, normalise, containsKeyword, resolve, matchLearned, relatedLearned, bestOption, truthy, getPath };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.JobFillMatcher = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

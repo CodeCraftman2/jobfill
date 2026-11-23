@@ -312,3 +312,24 @@ test('plan: off by default, and never runs without the key or the setting', asyn
     assert.equal(sent.some((m) => m.type === 'GEMINI'), false, JSON.stringify(settings));
   }
 });
+
+test('memory: related saved answers go into the AI prompt, and AI answers are offered (never auto-saved)', async () => {
+  let seen;
+  const learned = [
+    { label: 'Years of experience with React', answer: '2 years building React apps at Acme' },
+    { label: 'Favourite colour', answer: 'Blue' },
+  ];
+  const { doc, sent } = await loadAndFill({
+    html: EXPERIENCE_FORM,
+    settings: { ...PLAN_ON, learnAuto: true },
+    learned,
+    gemini: (m) => { seen = m; return JSON.stringify({ answers: { 0: '1', 1: 'Yes', 2: '1-2 years' } }); },
+  });
+  assert.match(seen.prompt, /ANSWERS THE CANDIDATE GAVE BEFORE/);
+  assert.ok(seen.prompt.includes('2 years building React apps at Acme'));
+  assert.ok(!seen.prompt.includes('Favourite colour'), 'unrelated short answers are left out');
+  assert.equal(sent.some((m) => m.type === 'LEARN'), false, 'AI answers wait for review even with auto-save on');
+  const box = doc.getElementById('jobfill-panel').shadowRoot.getElementById('learn').textContent;
+  assert.match(box, /Remember for next time\?/);
+  assert.match(box, /\(AI\)/);
+});
