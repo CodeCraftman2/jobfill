@@ -395,13 +395,25 @@ test('background: finished applications and saved answers go to JobAI, and wait 
     assert.equal(JSON.parse(posts[2].init.body).items[0].title, 'Lead Generation Executive');
     assert.deepEqual(store.syncOutbox, { applications: [], answers: [] });
 
-    // An unchanged profile is not sent again; an edited one is.
+    // An unchanged profile is not sent again (JobAI still has it); an edited one is.
     posts.length = 0;
     await send({ type: 'TEST_SYNC' });
-    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health']);
+    assert.deepEqual(posts.map((p) => p.url), ['http://127.0.0.1:47321/v1/health', 'http://127.0.0.1:47321/v1/health']);
     store.profile.personal.firstName = 'B';
+    posts.length = 0;
     await send({ type: 'TEST_SYNC' });
-    assert.equal(JSON.parse(posts[2].init.body).profile.personal.firstName, 'B');
+    assert.equal(posts[1].url, 'http://127.0.0.1:47321/v1/profile');
+    assert.equal(JSON.parse(posts[1].init.body).profile.personal.firstName, 'B');
+
+    // JobAI lost it (reinstalled, other knowledge folder): the unchanged profile goes again.
+    globalThis.fetch = async (url, init) => {
+      posts.push({ url, init });
+      return { ok: true, status: 200, json: async () => (String(url).endsWith('/v1/health') ? { ok: true, kbDir: 'X:/kb', hasProfile: false } : { ok: true }) };
+    };
+    posts.length = 0;
+    const again = await send({ type: 'TEST_SYNC' });
+    assert.equal(again.result.sent, 1);
+    assert.deepEqual(posts.map((p) => p.url).slice(-1), ['http://127.0.0.1:47321/v1/profile']);
 
     globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
     const down = await send({ type: 'TEST_SYNC' });
