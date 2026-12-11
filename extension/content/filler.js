@@ -57,11 +57,15 @@
     return clean(copy.textContent);
   }
 
-  function byIds(ids) {
+  /** Text of the elements named by an id list, looked up in el's own document or shadow root. */
+  function byIds(ids, el) {
+    const root = el && el.getRootNode ? el.getRootNode() : document;
+    const find = (id) => (root.getElementById ? root.getElementById(id) : null) || document.getElementById(id);
     return clean(
       String(ids || '')
         .split(/\s+/)
-        .map((id) => cleanLabel(document.getElementById(id)))
+        .filter(Boolean)
+        .map((id) => cleanLabel(find(id)))
         .join(' ')
     );
   }
@@ -71,7 +75,7 @@
     if (el.labels && el.labels.length) return cleanLabel(el.labels[0]);
     const wrapping = el.closest('label');
     if (wrapping) return cleanLabel(wrapping);
-    return byIds(el.getAttribute('aria-labelledby')) || clean(el.getAttribute('aria-label'));
+    return byIds(el.getAttribute('aria-labelledby'), el) || clean(el.getAttribute('aria-label'));
   }
 
   /** The question text shared by a group of controls (legend, heading, preceding text). */
@@ -85,7 +89,7 @@
 
     const grp = el.closest('[role="radiogroup"],[role="group"],[role="listbox"]');
     if (grp) {
-      const g = byIds(grp.getAttribute('aria-labelledby')) || clean(grp.getAttribute('aria-label'));
+      const g = byIds(grp.getAttribute('aria-labelledby'), grp) || clean(grp.getAttribute('aria-label'));
       if (g) return g;
     }
     // Walk up at most three levels looking for short text that precedes this control.
@@ -99,6 +103,11 @@
       node = node.parentElement;
     }
     return '';
+  }
+
+  /** Label for a single control: the site adapter's reading wins, then the page's own label. */
+  function fieldLabel(el) {
+    return adapter.labelFor(el) || ownLabel(el) || groupLabel(el);
   }
 
   function optionText(el) {
@@ -134,13 +143,14 @@
     for (const el of root.querySelectorAll(CONTROL_SELECTOR)) {
       if (panel && panel.contains(el)) continue;
       if (el.disabled || el.readOnly) continue;
+      if (adapter.skip && adapter.skip(el)) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
       if (tag === 'input' && SKIP_INPUT_TYPES.has(type)) continue;
       if (type !== 'file' && !isVisible(el)) continue;
 
       if (type === 'file') {
-        fields.push(describe(el, { type: 'file', labelText: ownLabel(el) || groupLabel(el) }));
+        fields.push(describe(el, { type: 'file', labelText: fieldLabel(el) }));
       } else if (type === 'radio' || el.getAttribute('role') === 'radio') {
         const key = type === 'radio' && el.name ? 'n:' + (el.form ? 'f' : '') + el.name : null;
         const container = el.closest('[role="radiogroup"],fieldset,[role="listitem"]') || el.parentElement;
@@ -174,21 +184,33 @@
       } else if (tag === 'select') {
         fields.push(describe(el, {
           type: 'select',
-          labelText: ownLabel(el) || groupLabel(el),
+          labelText: fieldLabel(el),
           options: [...el.options].map((o) => ({ text: clean(o.textContent), value: o.value, el: o })),
         }));
       } else if (el.getAttribute('role') === 'listbox' || el.getAttribute('role') === 'combobox') {
-        fields.push(describe(el, { type: 'combobox', labelText: ownLabel(el) || groupLabel(el) }));
+        fields.push(describe(el, { type: 'combobox', labelText: fieldLabel(el) }));
       } else if (tag === 'textarea' || tag === 'input') {
         fields.push(describe(el, {
           type: tag === 'textarea' ? 'textarea' : 'text',
-          labelText: ownLabel(el) || groupLabel(el) || clean(el.getAttribute('placeholder')),
+          labelText: fieldLabel(el) || clean(el.getAttribute('placeholder')),
         }));
       } else {
-        fields.push(describe(el, { type: 'editable', labelText: ownLabel(el) || groupLabel(el) }));
+        fields.push(describe(el, { type: 'editable', labelText: fieldLabel(el) }));
       }
     }
     return fields;
+  }
+
+  /** Where this site's application form lives: the adapter's roots (a dialog, a shadow root) or the page. */
+  function formRoots() {
+    try { return adapter.roots ? adapter.roots(document) : [document]; } catch { return [document]; }
+  }
+
+  /** Every fillable field on the page, inside the adapter's roots only. */
+  function scanFields() {
+    const out = [];
+    for (const r of formRoots()) out.push(...collectFields(r));
+    return out;
   }
 
   // ---- value state and filling --------------------------------------------
@@ -324,7 +346,7 @@
 
   /** Used by adapters (Lever) to upload the resume before the generic pass. */
   async function fillResume() {
-    const file = collectFields(document).find(isResumeField);
+    const file = scanFields().find(isResumeField);
     if (!file || hasValue(file)) return false;
     const ok = fillFile(file);
     if (ok) handled.add(file.element);
@@ -854,9 +876,9 @@
   /** A change the user made (not one of ours): offer to remember the question and answer. */
   function onUserChange(e) {
     if (passRunning || !ctx || ctx.settings.learnPrompt === false) return;
-    const el = e.target;
+    const el = (e.composedPath && e.composedPath()[0]) || e.target; // real control, even inside a shadow root
     if (!(el instanceof Element) || !el.matches(CONTROL_SELECTOR)) return;
-    const f = collectFields(document).find((d) => d.element === el || d.options.some((o) => o.el === el));
+    const f = scanFields().find((d) => d.element === el || d.options.some((o) => o.el === el));
     if (!f || !['text', 'textarea', 'select', 'radio'].includes(f.type)) return;
 
     const label = clean(f.labelText);
@@ -968,10 +990,13 @@
       const result = { filled: 0, total: 0, needsAttention: [], ai: [] };
       const unresolved = [];
       setPhase('examining');
-      const fields = collectFields(document);
+      const fields = scanFields();
       live.total = fields.filter((f) => f.type !== 'file' || isResumeField(f)).length;
       setPhase('filling');
       for (const f of fields) {
+        // Chat-style flows (Naukri) clear the same box for the next question: fill it again then.
+        const reused = adapter.reuseInputs && handled.has(f.element) && !hasValue(f);
+        if (reused) handled.delete(f.element);
         if (fromObserver && handled.has(f.element)) {
           result.total++; result.filled++;
           live.done = result.total;
@@ -1011,12 +1036,30 @@
 
   // ---- SPA / multi-step watcher -------------------------------------------
 
+  const OBSERVE_OPTS = { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] };
+
+  /** Mutations inside a shadow root (LinkedIn's Easy Apply) never reach document.body's observer. */
+  function observeShadowRoots(obs) {
+    let extra = [];
+    try { extra = adapter.watchRoots ? adapter.watchRoots(document) : []; } catch { /* ignore */ }
+    for (const r of [...formRoots(), ...extra]) {
+      const sr = r.nodeType === 11 ? r : r.getRootNode && r.getRootNode();
+      if (!obs.jfRoots) obs.jfRoots = new WeakSet();
+      if (sr && sr !== document && sr.host && !obs.jfRoots.has(sr)) {
+        obs.jfRoots.add(sr);
+        obs.observe(sr, OBSERVE_OPTS);
+      }
+    }
+  }
+
   function startObserver() {
     if (observer || !document.body) return;
     observer = new MutationObserver((mutations) => {
       const relevant = mutations.some((m) => m.type === 'attributes' ||
         [...m.addedNodes].some((n) => n.nodeType === 1 && n.id !== 'jobfill-panel' && n.id !== 'jobfill-style'));
-      if (!relevant || observerTimer || refillCount >= REFILL_MAX) return;
+      if (!relevant || observerTimer || refillCount >= (adapter.refillMax || REFILL_MAX)) return;
+      observeShadowRoots(observer);
+      if (!formRoots().length) return; // e.g. LinkedIn with the Easy Apply dialog closed: nothing to refill
       const wait = Math.max(REFILL_MIN_GAP_MS - (Date.now() - lastPassAt), 300);
       observerTimer = setTimeout(async () => {
         observerTimer = null;
@@ -1025,7 +1068,8 @@
       }, wait);
     });
     // Steps are revealed either by inserting nodes or by toggling style/class/hidden.
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+    observer.observe(document.body, OBSERVE_OPTS);
+    observeShadowRoots(observer);
   }
 
   // ---- messaging -----------------------------------------------------------
@@ -1033,6 +1077,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
     if (msg.type === 'FILL') {
+      stopWaiting();
       ctx = msg;
       adapter = globalThis.JobFillAdapters ? globalThis.JobFillAdapters.detect(location.href) : adapter;
       prefillDone = false;
@@ -1059,7 +1104,7 @@
   // like a password manager, without needing the sheet queue. It stays silent unless the page
   // looks like a real application form, and stands down on the tab the sheet queue is driving.
 
-  const ATS = /greenhouse|lever\.co|myworkday|workday|ashbyhq|icims|workable|smartrecruiters|bamboohr|jobvite|recruitee|zohorecruit|teamtailor|breezy|docs\.google\.com\/forms|naukri|indeed|linkedin\.com\/jobs|wellfound|internshala|freshteam|darwinbox|keka|phenom|successfactors|taleo/i;
+  const ATS = /greenhouse|lever\.co|myworkday|workday|ashbyhq|icims|workable|smartrecruiters|bamboohr|jobvite|recruitee|zohorecruit|teamtailor|breezy|docs\.google\.com\/forms|naukri|unstop\.com|indeed|linkedin\.com\/jobs|wellfound|internshala|freshteam|darwinbox|keka|phenom|successfactors|taleo/i;
   const AUTO_DEFAULTS = { overwrite: false, learnPrompt: true, learnAuto: false, fuzzyResume: true, geminiEnabled: false, geminiPlan: false, autoFillOnOpen: true };
   // Mirrors background.js aiReady(): the selected provider is set up (keys themselves never reach pages).
   const hasAiKey = (s) => {
@@ -1096,11 +1141,11 @@
     // or a known ATS/job host). When the user clicks "Scan & fill" (force), skip the gate entirely.
     if (!force) {
       const probe = { profile: data.profile, row: {}, headers: [], learned: data.learned || [] };
-      const answerable = collectFields(document)
-        .filter((f) => ['text', 'textarea', 'select', 'radio', 'combobox', 'checkboxgroup'].includes(f.type) && M.resolve(f, probe)).length;
-      const isAts = ATS.test(location.href);
+      const answerable = scanFields()
+        .filter((f) => ['text', 'textarea', 'select', 'radio', 'combobox', 'checkboxgroup', 'editable'].includes(f.type) && M.resolve(f, probe)).length;
+      const isAts = ATS.test(location.href) || adapter.name !== 'generic'; // site adapters scope to the real form
       if (!isAts && answerable < 3) return; // generic page: need a few answerable fields
-      if (isAts && answerable < 1) return; // ATS page before its form has loaded: the observer will catch it later
+      if (isAts && answerable < 1) { waitForForm(); return; } // job site before its form opens (Easy Apply, Naukri questions)
 
       const q = await msgBg({ type: 'IS_QUEUE_TAB' });
       if (q && q.ok && q.result && q.result.queue) return; // the sheet queue is driving this tab
@@ -1125,10 +1170,42 @@
       total: 1,
       auto: true,
     };
+    stopWaiting();
     prefillDone = false;
     refillCount = 0;
     planCalls = 0;
     runPass().then(startObserver);
+  }
+
+  // On a job site whose form opens later (LinkedIn's Easy Apply dialog, Naukri's question drawer,
+  // an Unstop registration modal), keep checking quietly as the page changes and fill once it appears.
+  const WAIT_GAP_MS = 1000;
+  const WAIT_MAX_CHECKS = 600;
+  let waitObserver = null;
+  let waitTimer = null;
+  let waitChecks = 0;
+
+  function stopWaiting() {
+    if (waitObserver) waitObserver.disconnect();
+    waitObserver = null;
+    if (waitTimer) clearTimeout(waitTimer);
+    waitTimer = null;
+  }
+
+  function waitForForm() {
+    if (waitObserver || ctx || !document.body || waitChecks >= WAIT_MAX_CHECKS) return;
+    const check = () => {
+      if (waitTimer) return;
+      waitTimer = setTimeout(() => {
+        waitTimer = null;
+        if (ctx || ++waitChecks > WAIT_MAX_CHECKS) { stopWaiting(); return; }
+        observeShadowRoots(waitObserver);
+        autoInit().catch(() => {});
+      }, WAIT_GAP_MS);
+    };
+    waitObserver = new MutationObserver(check);
+    waitObserver.observe(document.body, { childList: true, subtree: true });
+    observeShadowRoots(waitObserver);
   }
 
   // Give the page a moment to settle, then try (top frame and each sub-frame independently).

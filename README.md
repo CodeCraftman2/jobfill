@@ -82,7 +82,13 @@ Selects/radios/checkboxes pick the closest option (exact → starts-with → con
 
 ### Sites
 
-Generic forms, Google Forms (question headings, ARIA radios/listboxes), Greenhouse (iframes), Lever (resume uploaded first, then a 2 s wait), Workday (automation-id labels; refills as steps change), LinkedIn/Naukri (fill only).
+Generic forms, Google Forms (question headings, ARIA radios/listboxes), Greenhouse (iframes), Lever (resume uploaded first, then a 2 s wait), Workday (automation-id labels; refills as steps change), plus three Indian/professional job boards. On all three JobFill only fills: you click Apply, Next and Submit yourself, which keeps your accounts safe.
+
+- **LinkedIn Easy Apply**: JobFill waits quietly on LinkedIn until you click **Easy Apply**, then fills only inside that dialog (including when LinkedIn draws it inside a shadow root), and fills each new step as you click Next. The search bars are never touched.
+- **Naukri**: after you click **Apply**, Naukri asks its screening questions in a chat drawer. JobFill reads each question, types the answer into the box (or picks the matching Yes/No chip), and waits for you to click **Save**; the next question is then filled the same way. Header search boxes are skipped.
+- **Unstop**: recognised as a job site, so autofill runs on open; labels are read from Unstop's field wrappers. Unstop's chip-style choices (for example gender) are not form controls and stay for you.
+
+These site adapters were written from the sites' known page structure; LinkedIn and Naukri change their markup often, so if a field stays amber there, the adapter's selectors in `extension/content/adapters.js` are the place to look.
 
 ## Settings
 
@@ -92,7 +98,7 @@ Overwrite existing values · reuse the same tab · Gemini on/off + key + model. 
 
 ```
 npm install
-npm test                  # matcher, schema, sheet helpers (incl. multi-table scan), resume mapping, filler in jsdom
+npm test                  # matcher, schema, sheet helpers (incl. multi-table scan), resume mapping, filler in jsdom, LinkedIn/Naukri/Unstop adapters
 node tests/manual-real-files.mjs   # optional: parse real workbooks placed in the repo root
 npm run e2e:install       # once: downloads Chrome for Testing into .cache/ (~200 MB, gitignored)
 npm run e2e               # 11 steps (stop `npm run serve` first: both use port 8765) in real Chrome with the extension loaded
