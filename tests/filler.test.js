@@ -507,3 +507,27 @@ test('your edits: an AI suggestion that arrives after you typed is dropped', asy
   await waitFor(() => doc.getElementById('prior').value === 'Yes');
   assert.equal(doc.getElementById('exp').value, '4', 'your answer stays');
 });
+
+test('typed inputs: values are converted to the format the box accepts, or left empty and flagged', async () => {
+  const html = `<form>
+    <label>Notice period (days) <input type="number" id="np"></label>
+    <label>Expected CTC <input type="number" id="ctc"></label>
+    <label>Graduation month <input type="month" id="gm"></label>
+    <label>Available from <input type="date" id="af"></label>
+    <label>Interview time <input type="time" id="it"></label>
+  </form>`;
+  const { doc, last } = await loadAndFill({
+    html,
+    row: { 'notice period (days)': 'Immediate', 'expected ctc': '3,00,000', 'graduation month': 'May 2026', 'available from': 'Jun 2026', 'interview time': 'afternoon' },
+    headers: ['link', 'notice period (days)', 'expected ctc', 'graduation month', 'available from', 'interview time'],
+  });
+  const $ = (id) => doc.getElementById(id);
+  assert.equal($('ctc').value, '300000');
+  assert.equal($('gm').value, '2026-05');
+  assert.equal($('af').value, '2026-06-01');
+  assert.equal($('np').value, '', 'text that is not a number is not forced into a number box');
+  assert.equal($('it').value, '');
+  const attn = last().needsAttention.join(' | ');
+  assert.match(attn, /notice period/i);
+  assert.match(attn, /interview time/i);
+});

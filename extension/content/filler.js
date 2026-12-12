@@ -265,19 +265,67 @@
     }
   }
 
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  /** Year and month from "2025-10", "2025-10-01", "Oct 2025", "October, 2025" or "10/2025"; else null. */
+  function yearMonth(text) {
+    let m = text.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/);
+    if (m) return { y: m[1], m: +m[2], d: m[3] ? +m[3] : 1 };
+    m = text.match(/^([a-z]{3,9})\.?,?\s+(\d{4})$/i);
+    if (m && MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) >= 0) {
+      return { y: m[2], m: MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, d: 1 };
+    }
+    m = text.match(/^(\d{1,2})[/.-](\d{4})$/);
+    if (m) return { y: m[2], m: +m[1], d: 1 };
+    return null;
+  }
+
+  /** The value in the format a typed <input> accepts, or null when it cannot be expressed
+   *  (Chrome refuses e.g. "Immediate" in a number box or "2026" in a month box). */
+  function valueForInput(el, value) {
+    const text = clean(value);
+    const type = el.matches('input') ? (el.getAttribute('type') || 'text').toLowerCase() : 'text';
+    switch (type) {
+      case 'number': {
+        const m = text.replace(/,/g, '').match(/-?\d+(\.\d+)?/);
+        return m && /^\D*-?[\d,]+(\.\d+)?\D*$/.test(text) ? m[0] : null; // one number, not "2-3 years"
+      }
+      case 'month': {
+        const ym = yearMonth(text);
+        return ym && ym.m >= 1 && ym.m <= 12 ? `${ym.y}-${pad2(ym.m)}` : null;
+      }
+      case 'date': {
+        const ym = yearMonth(text);
+        return ym && ym.m >= 1 && ym.m <= 12 && ym.d >= 1 && ym.d <= 31 ? `${ym.y}-${pad2(ym.m)}-${pad2(ym.d)}` : null;
+      }
+      case 'week': return /^\d{4}-W\d{2}$/.test(text) ? text : null;
+      case 'time': return /^\d{2}:\d{2}(:\d{2})?$/.test(text) ? text : null;
+      case 'datetime-local': return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text) ? text : null;
+      default: return String(value);
+    }
+  }
+
   /** Native value setter so React/Angular/Vue controlled inputs register the change. */
   function setNativeValue(el, value) {
     const win = el.ownerDocument.defaultView;
     const proto = el instanceof win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
     el.focus();
-    setter.call(el, value);
+    try {
+      setter.call(el, value);
+    } catch (err) {
+      log('could not set value', el, err); // e.g. a control that only accepts '' programmatically
+      return false;
+    }
     fire(el, ['input', 'change', 'blur']);
+    return true;
   }
 
   function fillText(f, value) {
-    setNativeValue(f.element, value);
-    return f.element.value !== ''; // e.g. a number input rejects non-numeric text
+    const v = valueForInput(f.element, value);
+    if (v == null) return false; // left empty and flagged, instead of a value the box refuses
+    return setNativeValue(f.element, v) && f.element.value !== '';
   }
 
   function fillSelect(f, value) {
@@ -326,7 +374,7 @@
   /** ARIA listbox/combobox: open it, click the best matching option. */
   async function fillCombobox(f, value) {
     const el = f.element;
-    if (el.matches('input')) setNativeValue(el, value);
+    if (el.matches('input')) setNativeValue(el, valueForInput(el, value) ?? '');
     else el.click();
     await sleep(250);
     const opt = M.bestOption(value, visibleOptions());
