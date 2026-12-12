@@ -316,7 +316,9 @@ dispatch input + change + blur  →  green highlight
 | **Greenhouse** | Often embedded in an iframe on company sites | Inject with `allFrames: true`; standard inputs inside |
 | **Lever** | Standard inputs; resume upload auto-parses and may overwrite fields | Upload resume **first**, wait 2 s, then fill the rest |
 | **Workday** | Multi-step, React-controlled, custom dropdowns, `data-automation-id` attributes | Use automation-id map; MutationObserver refill on each step |
-| **LinkedIn Easy Apply / Naukri** | Modal, multi-step | Fill only; user clicks Next/Submit (ToS-safe) |
+| **LinkedIn Easy Apply** | Modal opens after a click, multi-step, sometimes inside `#interop-outlet`'s shadow root; labels doubled for screen readers | Wait for the dialog, fill only inside it, observe the shadow root for new steps, de-duplicate labels; user clicks Next/Submit (ToS-safe) |
+| **Naukri** | Screening questions in a chat drawer; one reused input per question | Label = latest bot message; refill the reused box after each Save; user clicks Apply/Save |
+| **Unstop** | Angular forms, labels in field wrappers | Read wrapper label; skip header search |
 | **Generic** | Anything else | Default pipeline |
 
 ### 2.8 Messaging contract
