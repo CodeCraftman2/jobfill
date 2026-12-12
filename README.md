@@ -17,8 +17,7 @@ Design details: [`../jobfill-architecture.md`](../jobfill-architecture.md).
 jobfill/
 ├── extension/     the extension itself: load THIS folder in Chrome (~0.9 MB)
 ├── tests/         unit + jsdom tests (npm test) and real-Chrome e2e (npm run e2e)
-├── scripts/       icon generator, local sample server
-└── .claude/       local Claude Code config (gitignored)
+└── scripts/       icon generator, local sample server
 ```
 
 ## Install (under 5 minutes)

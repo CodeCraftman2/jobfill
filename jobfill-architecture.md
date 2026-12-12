@@ -8,7 +8,7 @@
 
 ## Part 1 — Build Prompt
 
-> Copy everything inside the box below into Claude (or any coding agent) to generate the extension.
+> Copy everything inside the box below into a coding agent to generate the extension.
 
 ```text
 You are a senior Chrome extension engineer. Build a Chrome extension called "JobFill"
