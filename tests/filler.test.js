@@ -29,6 +29,7 @@ async function loadAndFill({
   resume = null,
   learned = [],
   gemini = null,
+  respond = null,
   prepare,
 } = {}) {
   const dom = new JSDOM(html, { url, runScripts: 'dangerously', pretendToBeVisual: true });
@@ -40,6 +41,7 @@ async function loadAndFill({
       onMessage: { addListener: (fn) => { listener = fn; } },
       sendMessage: async (m) => {
         sent.push(m);
+        if (respond) { const r = await respond(m); if (r !== undefined) return r; }
         if (m.type === 'GEMINI' && gemini) return { ok: true, result: gemini(m) };
         return { ok: true, result: null };
       },
@@ -49,7 +51,7 @@ async function loadAndFill({
   for (const f of ['lib/matcher.js', 'content/adapters.js', 'content/filler.js']) window.eval(read(f));
   listener({ type: 'FILL', profile, row, headers, settings, resume, learned, rowIndex: 0, total: 5 });
   await waitFor(() => sent.some((m) => m.type === 'FILL_RESULT'));
-  return { window, doc: window.document, sent, last: () => sent.filter((m) => m.type === 'FILL_RESULT').pop() };
+  return { window, doc: window.document, sent, listener, last: () => sent.filter((m) => m.type === 'FILL_RESULT').pop() };
 }
 
 test('test-form.html fills every matchable field', async () => {
@@ -180,7 +182,7 @@ test('learning: a typed answer is offered in the panel and saved only when the u
   [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
   const learn = sent.find((m) => m.type === 'LEARN');
   assert.deepEqual(JSON.parse(JSON.stringify(learn.items)), [{ label: 'Desired salary per month', value: '30000' }]);
-  assert.equal(box.textContent, '', 'prompt disappears after saving');
+  await waitFor(() => box.textContent === ''); // the prompt goes once the background confirms the save
 });
 
 test('learning: "Not now" dismisses; corrections are offered; already-known answers and secrets are not', async () => {
@@ -332,4 +334,176 @@ test('memory: related saved answers go into the AI prompt, and AI answers are of
   const box = doc.getElementById('jobfill-panel').shadowRoot.getElementById('learn').textContent;
   assert.match(box, /Remember for next time\?/);
   assert.match(box, /\(AI\)/);
+});
+
+// ---- pause, toolbar, and reliable saving ----
+
+const panel = (doc) => doc.getElementById('jobfill-panel').shadowRoot;
+
+/** Load the content scripts into a page without sending FILL; `reply` answers the page's messages. */
+function loadBare(html, url, reply = () => null) {
+  const dom = new JSDOM(html, { url, runScripts: 'dangerously', pretendToBeVisual: true });
+  const w = dom.window;
+  const sent = [];
+  let listener;
+  w.chrome = { runtime: {
+    onMessage: { addListener: (fn) => { listener = fn; } },
+    sendMessage: async (m) => { sent.push(m); return { ok: true, result: await reply(m) }; },
+  } };
+  for (const f of ['lib/matcher.js', 'content/adapters.js', 'content/filler.js']) w.eval(read(f));
+  return { w, doc: w.document, sent, send: (m) => listener(m) };
+}
+
+test('toolbar: Fill, Pause and the queue buttons sit above the scrolling body and stay when minimised', async () => {
+  const { doc } = await loadAndFill();
+  const root = panel(doc);
+  const tools = root.getElementById('tools');
+  for (const id of ['scan', 'pause', 'toggle', 'applied', 'skip', 'fail']) assert.ok(tools.contains(root.getElementById(id)), id);
+  assert.equal(root.getElementById('body').contains(tools), false);
+  root.getElementById('min').click();
+  assert.ok(root.getElementById('box').classList.contains('min'), 'minimise hides the body only');
+});
+
+test('pause: shared with the background, stops the page watcher, and Resume never overwrites', async () => {
+  const { doc, sent } = await loadAndFill();
+  const root = panel(doc);
+  root.getElementById('pause').click();
+  assert.ok(sent.some((m) => m.type === 'SET_PAUSED' && m.paused === true), 'pause is shared with the background');
+  assert.match(root.getElementById('pause').textContent, /Resume/);
+  assert.match(root.getElementById('live').textContent, /Paused/);
+
+  // While paused, the step the page reveals later (#exp, see test-form.html) is not filled.
+  const fills = () => sent.filter((m) => m.type === 'FILL_RESULT').length;
+  const before = fills();
+  doc.getElementById('fn').value = 'Typed while paused';
+  await sleep(2500);
+  assert.equal(fills(), before, 'no fills while paused');
+
+  root.getElementById('pause').click(); // Resume
+  assert.ok(sent.some((m) => m.type === 'SET_PAUSED' && m.paused === false));
+  await waitFor(() => fills() > before);
+  assert.equal(doc.getElementById('fn').value, 'Typed while paused', 'Resume never overwrites what you typed');
+  assert.doesNotMatch(root.getElementById('live').textContent, /Paused/);
+});
+
+test('pause: stops a pass that is waiting on the AI, and its late answer is dropped', async () => {
+  let answer;
+  const html = '<body><label for="q">Describe the most unusual hobby you picked up recently</label><textarea id="q"></textarea></body>';
+  const { doc, sent, send } = loadBare(html, 'https://jobs.example/apply', (m) => (m.type === 'GEMINI'
+    ? new Promise((r) => { answer = () => r('Late AI answer'); }) : null));
+  send({ type: 'FILL', profile, row: {}, headers: [], settings: { geminiEnabled: true, geminiHasKey: true }, resume: null, learned: [], rowIndex: 0, total: 1 });
+  await waitFor(() => sent.some((m) => m.type === 'GEMINI'));
+  panel(doc).getElementById('pause').click();
+  answer();
+  await sleep(300);
+  assert.equal(doc.getElementById('q').value, '', 'the late AI answer is not typed in');
+  assert.match(panel(doc).getElementById('live').textContent, /Paused/);
+});
+
+test('pause: a tab paused on an earlier page does not fill this one until Resume', async () => {
+  const { doc, send } = loadBare(read('samples/test-form.html'), 'http://localhost:8765/test-form.html',
+    (m) => (m.type === 'TAB_STATE' ? { paused: true, pending: [] } : null));
+  send({ type: 'FILL', profile, row: {}, headers: [], settings: {}, resume: null, learned: [], rowIndex: 0, total: 5 });
+  await sleep(600);
+  assert.equal(doc.getElementById('fn').value, '', 'nothing filled while the tab is paused');
+  assert.match(panel(doc).getElementById('live').textContent, /Paused/);
+  send({ type: 'PAUSED', paused: false }); // Resume pressed here or in another frame of the tab
+  await waitFor(() => doc.getElementById('fn').value === 'Yagya');
+});
+
+test('saving: a failed save keeps the offer and says why; a later save clears it', async () => {
+  let fail = true;
+  const { doc, sent } = await loadAndFill({
+    respond: (m) => (m.type === 'LEARN' && fail ? { ok: false, error: 'storage is full' } : undefined),
+  });
+  const box = learnBox(doc);
+  userTypes(doc, doc.getElementById('dsal'), '30000');
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await waitFor(() => /storage is full/.test(panel(doc).getElementById('lstatus').textContent));
+  assert.match(box.textContent, /Desired salary per month/, 'the offer stays after a failed save');
+  fail = false;
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await waitFor(() => box.textContent === '');
+  assert.match(panel(doc).getElementById('lstatus').textContent, /Saved/);
+  assert.equal(sent.filter((m) => m.type === 'LEARN').length, 2);
+});
+
+test('saving: a reloaded extension is reported instead of failing silently', async () => {
+  const { doc } = await loadAndFill({
+    respond: (m) => { if (m.type === 'LEARN') throw new Error('Extension context invalidated.'); return undefined; },
+  });
+  userTypes(doc, doc.getElementById('dsal'), '30000');
+  [...learnBox(doc).querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await waitFor(() => /Reload this page/.test(panel(doc).getElementById('lstatus').textContent));
+  assert.match(learnBox(doc).textContent, /30000/);
+});
+
+test('saving: unanswered offers are kept for the tab, restored on the next page, and LEARNED clears them', async () => {
+  const { doc, sent, listener } = await loadAndFill();
+  userTypes(doc, doc.getElementById('dsal'), '30000');
+  const pending = sent.filter((m) => m.type === 'LEARN_PENDING').pop();
+  assert.deepEqual(JSON.parse(JSON.stringify(pending.items)), [{ label: 'Desired salary per month', value: '30000' }]);
+
+  // The next page of the same tab gets them back from TAB_STATE, before anything is filled.
+  const next = loadBare('<body><p>Thanks for applying</p></body>', 'http://localhost:8765/done',
+    (m) => (m.type === 'TAB_STATE' ? { paused: false, pending: pending.items } : null));
+  await waitFor(() => next.doc.getElementById('jobfill-panel'));
+  assert.match(panel(next.doc).getElementById('learn').textContent, /Desired salary per month/);
+
+  // Saved from another frame of this tab: the offer goes here too.
+  listener({ type: 'LEARNED', items: [{ label: 'Desired salary per month', value: '30000' }] });
+  assert.equal(learnBox(doc).textContent, '');
+});
+
+test('embedded forms: offers and results from a frame show a panel even when the top page filled nothing', async () => {
+  const { doc, sent, send } = loadBare('<body><p>Careers at Acme</p></body>', 'https://acme.example/careers');
+  send({ type: 'FRAME_RESULT', frame: 'f1', filled: 3, total: 4, needsAttention: ['Desired salary'], ai: [] });
+  send({ type: 'LEARN_SUGGEST', label: 'Desired salary', value: '30000' });
+  const root = panel(doc);
+  assert.match(root.getElementById('empty').textContent, /Desired salary/);
+  assert.match(root.getElementById('learn').textContent, /30000/);
+  assert.equal(sent.some((m) => m.type === 'FILL_RESULT'), false, 'no queue row to write to');
+  [...root.getElementById('learn').querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await waitFor(() => root.getElementById('learn').textContent === '');
+  assert.ok(sent.some((m) => m.type === 'LEARN'));
+});
+
+// ---- fields you change are yours ----
+
+test('your edits: a field you cleared is not refilled when the page changes', async () => {
+  const { doc, sent } = await loadAndFill();
+  const fn = doc.getElementById('fn');
+  assert.equal(fn.value, 'Yagya');
+  userTypes(doc, fn, ''); // you delete what JobFill typed
+  const before = sent.filter((m) => m.type === 'FILL_RESULT').length;
+  doc.getElementById('app').append(doc.createElement('div')); // the page re-renders: the watcher runs again
+  await waitFor(() => sent.filter((m) => m.type === 'FILL_RESULT').length > before, 8000);
+  await sleep(300);
+  assert.equal(fn.value, '', 'what you cleared stays cleared');
+  assert.equal(doc.getElementById('ln').value, 'Saini', 'other fields are still filled');
+});
+
+test('your edits: Scan & Fill with overwrite on never replaces what you typed', async () => {
+  const { doc, sent } = await loadAndFill({ settings: { overwrite: true } });
+  const fn = doc.getElementById('fn');
+  userTypes(doc, fn, 'Mine');
+  const ln = doc.getElementById('ln');
+  ln.value = 'Prefilled by the site'; // not your edit: overwrite still applies to it
+  const before = sent.filter((m) => m.type === 'FILL_RESULT').length;
+  panel(doc).getElementById('scan').click();
+  await waitFor(() => sent.filter((m) => m.type === 'FILL_RESULT').length > before);
+  assert.equal(fn.value, 'Mine');
+  assert.equal(ln.value, 'Saini');
+});
+
+test('your edits: an AI suggestion that arrives after you typed is dropped', async () => {
+  let answer;
+  const { doc, send } = loadBare(EXPERIENCE_FORM, 'https://jobs.example/apply', (m) => (m.type === 'GEMINI'
+    ? new Promise((r) => { answer = () => r(JSON.stringify({ answers: { 0: '1', 1: 'Yes', 2: '1-2 years' } })); }) : null));
+  send({ type: 'FILL', profile, row: {}, headers: [], settings: PLAN_ON, resume: null, learned: [], rowIndex: 0, total: 1 });
+  await waitFor(() => typeof answer === 'function');
+  userTypes(doc, doc.getElementById('exp'), '4');
+  answer();
+  await waitFor(() => doc.getElementById('prior').value === 'Yes');
+  assert.equal(doc.getElementById('exp').value, '4', 'your answer stays');
 });

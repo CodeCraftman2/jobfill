@@ -285,14 +285,23 @@ function renderLearned(list) {
   learnedList = list || [];
   $('learnedEmpty').hidden = learnedList.length > 0;
   $('learnedTable').hidden = learnedList.length === 0;
-  const save = () => chrome.storage.local.set({ learned: learnedList });
-  $('learnedTable').tBodies[0].replaceChildren(...learnedList.map((entry, i) => {
+  // Edits go through the background (one change at a time, together with answers saved from pages),
+  // which writes storage; the onChanged listener below then redraws this table.
+  const change = async (type, extra, input) => {
+    showErrors('learnedErrors', []);
+    const res = await send(type, extra).catch((err) => ({ ok: false, error: err.message }));
+    if (res && res.ok === false) {
+      if (input) input.title = 'Not saved: ' + res.error;
+      showErrors('learnedErrors', ['Could not change the saved answer: ' + res.error]);
+    }
+  };
+  $('learnedTable').tBodies[0].replaceChildren(...learnedList.map((entry) => {
     const q = Object.assign(document.createElement('input'), { type: 'text', value: entry.label });
-    q.onchange = () => { entry.label = q.value.trim() || entry.label; save(); };
+    q.onchange = () => { if (q.value.trim()) change('LEARN_UPDATE', { key: entry.label, label: q.value.trim() }, q); else q.value = entry.label; };
     const a = Object.assign(document.createElement('input'), { type: 'text', value: entry.answer });
-    a.onchange = () => { entry.answer = a.value.trim(); save(); };
+    a.onchange = () => change('LEARN_UPDATE', { key: entry.label, answer: a.value.trim() }, a);
     const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
-    del.onclick = () => { learnedList.splice(i, 1); save(); };
+    del.onclick = () => change('LEARN_DELETE', { label: entry.label });
     return tableRow(q, a, entry.saved || '', del);
   }));
 }

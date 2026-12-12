@@ -8,6 +8,7 @@ const store = {};
 const calls = { executeScript: [], sendMessage: [], fetch: [] };
 let onUpdated;
 let onMessage;
+let onInstalled;
 let geminiReply = 'Sales_Resume';
 
 const pick = (keys) => {
@@ -25,11 +26,14 @@ globalThis.chrome = {
     },
     onChanged: { addListener() {} },
   },
-  runtime: { onMessage: { addListener: (fn) => { onMessage = fn; } } },
+  runtime: {
+    onMessage: { addListener: (fn) => { onMessage = fn; } },
+    onInstalled: { addListener: (fn) => { onInstalled = fn; } },
+  },
   tabs: {
     onUpdated: { addListener: (fn) => { onUpdated = fn; } },
     onRemoved: { addListener() {} },
-    sendMessage: async (id, msg) => { calls.sendMessage.push({ id, msg }); },
+    sendMessage: async (id, msg, opts) => { calls.sendMessage.push({ id, msg, opts }); },
     get: async (id) => ({ id }),
   },
   scripting: { executeScript: async (opts) => { calls.executeScript.push(opts); } },
@@ -430,4 +434,123 @@ test('background: nothing is sent to JobAI when sharing is off', async () => {
   await settle();
   assert.equal(calls.fetch.some((c) => String(c.url).includes('47321')), false);
   assert.equal(store.syncOutbox.answers.length, 1, 'kept, in case sharing is turned on later');
+});
+
+// ---- per-tab pause and unsaved offers; dashboard edits under the lock ----
+
+const sendFrom = (tabId, msg) => new Promise((resolve) => onMessage(msg, { tab: { id: tabId } }, resolve));
+
+test('background: Pause is kept per tab and passed to every frame of that tab only', async () => {
+  seed();
+  let res = await sendFrom(7, { type: 'SET_PAUSED', paused: true });
+  assert.equal(res.ok, true);
+  await settle();
+  assert.deepEqual(calls.sendMessage.map((c) => [c.id, c.msg.type, c.msg.paused, c.opts]), [[7, 'PAUSED', true, undefined]]);
+  assert.equal((await sendFrom(7, { type: 'TAB_STATE' })).result.paused, true);
+  assert.equal((await sendFrom(8, { type: 'TAB_STATE' })).result.paused, false, 'other tabs are not paused');
+  await sendFrom(7, { type: 'SET_PAUSED', paused: false });
+  assert.equal((await sendFrom(7, { type: 'TAB_STATE' })).result.paused, false);
+});
+
+test('background: unsaved offers are kept per tab, cleaned, and cleared when saved', async () => {
+  seed();
+  await sendFrom(9, { type: 'LEARN_PENDING', items: [
+    { label: 'Notice period', value: '30 days' },
+    { label: 'Why us?', value: 'Mission', source: 'ai', extra: 'dropped' },
+    { label: '', value: 'no question' },
+  ] });
+  let state = (await sendFrom(9, { type: 'TAB_STATE' })).result;
+  assert.deepEqual(state.pending, [{ label: 'Notice period', value: '30 days' }, { label: 'Why us?', value: 'Mission', source: 'ai' }]);
+
+  calls.sendMessage.length = 0;
+  const res = await sendFrom(9, { type: 'LEARN', items: [{ label: 'notice period', value: '30 days' }] });
+  assert.deepEqual(res, { ok: true, result: { saved: 1 } });
+  await settle();
+  state = (await sendFrom(9, { type: 'TAB_STATE' })).result;
+  assert.deepEqual(state.pending.map((p) => p.label), ['Why us?'], 'the saved one is no longer pending');
+  const told = calls.sendMessage.find((c) => c.msg.type === 'LEARNED');
+  assert.equal(told.id, 9);
+  assert.deepEqual(told.msg.items, [{ label: 'notice period', value: '30 days' }]);
+});
+
+test('background: a save still succeeds when sharing with JobAI cannot be queued', async () => {
+  seed();
+  const realGet = chrome.storage.local.get;
+  chrome.storage.local.get = async (keys) => {
+    if (keys === 'syncOutbox') throw new Error('quota');
+    return realGet(keys);
+  };
+  try {
+    const res = await send({ type: 'LEARN', items: [{ label: 'Expected salary', value: '25000' }] });
+    assert.equal(res.ok, true);
+    assert.equal(store.learned[0].answer, '25000');
+  } finally {
+    chrome.storage.local.get = realGet;
+  }
+});
+
+test('background: dashboard edits and deletes go through the lock and keep one entry per question', async () => {
+  seed();
+  await send({ type: 'LEARN', items: [{ label: 'Notice period', value: '30 days' }, { label: 'Expected salary', value: '25000' }] });
+  let res = await send({ type: 'LEARN_UPDATE', key: 'notice period', answer: 'Immediate' });
+  assert.equal(res.ok, true);
+  assert.equal(store.learned.find((l) => l.label === 'Notice period').answer, 'Immediate');
+  // Renaming a question onto another saved one keeps just the edited entry.
+  await send({ type: 'LEARN_UPDATE', key: 'Notice period', label: 'Expected salary' });
+  assert.deepEqual(store.learned.map((l) => [l.label, l.answer]), [['Expected salary', 'Immediate']]);
+  res = await send({ type: 'LEARN_UPDATE', key: 'gone', answer: 'x' });
+  assert.equal(res.ok, false);
+  await send({ type: 'LEARN_DELETE', label: 'expected salary' });
+  assert.deepEqual(store.learned, []);
+});
+
+test('background: a fresh install picks Ollama when it runs here, and leaves a chosen provider alone', async () => {
+  const realFetch = globalThis.fetch;
+  const tags = (status, models) => async (url) => {
+    calls.fetch.push({ url });
+    return { ok: status === 200, status, json: async () => ({ models }) };
+  };
+  const install = async () => { onInstalled({ reason: 'install' }); await settle(); };
+  try {
+    seed();
+    delete store.settings;
+    globalThis.fetch = tags(200, [{ name: 'nomic-embed-text', size: 9e9 }, { name: 'qwen3.5:2b-q4_K_M', size: 2e9 }, { name: 'qwen3.5:4b', size: 3e9 }]);
+    await install();
+    assert.equal(calls.fetch[0].url, 'http://localhost:11434/api/tags');
+    assert.equal(store.settings.aiProvider, 'ollama');
+    assert.equal(store.settings.ollamaModel, 'qwen3.5:4b', 'the default model when installed');
+    assert.equal(store.settings.geminiEnabled, true);
+
+    seed();
+    delete store.settings;
+    globalThis.fetch = tags(200, [{ name: 'llama3.2:1b', size: 1e9 }, { name: 'mistral:7b', size: 4e9 }]);
+    await install();
+    assert.equal(store.settings.ollamaModel, 'mistral:7b', 'else the largest chat model');
+
+    seed();
+    delete store.settings;
+    globalThis.fetch = tags(403, []);
+    await install();
+    assert.equal(store.settings.aiProvider, 'ollama', 'running but not yet allowing the extension');
+    assert.equal(store.settings.ollamaModel, undefined);
+
+    seed({ settings: { aiProvider: 'gemini', geminiKey: 'k' } });
+    await install();
+    assert.equal(store.settings.aiProvider, 'gemini', 'a chosen provider is kept');
+
+    seed();
+    delete store.settings;
+    globalThis.fetch = async () => { throw new Error('ECONNREFUSED'); };
+    await install();
+    assert.equal(store.settings, undefined, 'no Ollama: nothing changes');
+
+    seed();
+    delete store.settings;
+    globalThis.fetch = tags(200, [{ name: 'qwen3.5:4b', size: 3e9 }]);
+    onInstalled({ reason: 'update' });
+    await settle();
+    assert.equal(store.settings, undefined, 'updates never change settings');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

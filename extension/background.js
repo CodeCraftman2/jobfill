@@ -229,7 +229,94 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status === 'complete') withLock(() => injectAndFill(tabId)).catch((e) => log(e));
 });
 
+// ---- first install: use Ollama when it is running on this PC ------------------------
+// JobAI's installer allows the extension in Ollama (OLLAMA_ORIGINS). A fresh install that finds
+// Ollama picks it as the AI, with the default model if installed, else the largest chat model.
+// A 403 means Ollama runs but was started before that setting: it is still picked, and its error
+// message in the dashboard says to restart Ollama.
+
+async function detectOllama(baseUrl = DEFAULT_SETTINGS.ollamaBaseUrl) {
+  const root = String(baseUrl).replace(/\/v1\/?$/, '').replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${root}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    if (res.status === 403) return { found: true, model: null };
+    if (!res.ok) return { found: false };
+    const models = ((await res.json()).models || []).filter((m) => m && m.name && !/embed/i.test(m.name));
+    if (models.some((m) => m.name === DEFAULT_SETTINGS.ollamaModel)) return { found: true, model: DEFAULT_SETTINGS.ollamaModel };
+    models.sort((a, b) => (b.size || 0) - (a.size || 0));
+    return { found: true, model: models.length ? models[0].name : null };
+  } catch {
+    return { found: false };
+  }
+}
+
+async function firstRunSetup() {
+  const { settings } = await chrome.storage.local.get('settings');
+  if (settings && settings.aiProvider) return null; // already chosen in the dashboard
+  const ollama = await detectOllama();
+  if (!ollama.found) return null;
+  const next = { ...(settings || {}), aiProvider: 'ollama', geminiEnabled: true, ...(ollama.model ? { ollamaModel: ollama.model } : {}) };
+  await chrome.storage.local.set({ settings: next });
+  log('first run: using Ollama', ollama.model || '(default model)');
+  return next;
+}
+
+if (chrome.runtime.onInstalled) {
+  chrome.runtime.onInstalled.addListener(({ reason } = {}) => {
+    if (reason === 'install') withLock(firstRunSetup).catch((e) => log('first run', e));
+  });
+}
+
+// ---- per-tab state: Pause, and "Remember?" offers not answered yet --------------
+// Kept in session storage (cleared when the browser closes) so they survive moving to the next page
+// or form step in the same tab. Falls back to memory where session storage is missing.
+
+const memoryTabState = new Map();
+const tabKey = (tabId) => `tab:${tabId}`;
+let tabChain = Promise.resolve();
+
+async function readTabState(tabId) {
+  const fallback = { paused: false, pending: [] };
+  if (chrome.storage.session) {
+    const got = await chrome.storage.session.get(tabKey(tabId));
+    return { ...fallback, ...(got[tabKey(tabId)] || {}) };
+  }
+  return { ...fallback, ...(memoryTabState.get(tabId) || {}) };
+}
+
+/** Read-modify-write one tab's state, one change at a time. */
+function updateTabState(tabId, change) {
+  const run = tabChain.then(async () => {
+    const next = change(await readTabState(tabId));
+    const empty = !next.paused && !next.pending.length;
+    if (chrome.storage.session) {
+      if (empty) await chrome.storage.session.remove(tabKey(tabId));
+      else await chrome.storage.session.set({ [tabKey(tabId)]: next });
+    } else if (empty) memoryTabState.delete(tabId);
+    else memoryTabState.set(tabId, next);
+    return next;
+  });
+  tabChain = run.catch(() => {});
+  return run;
+}
+
+/** Offers as the content script shows them: question, answer and (for AI answers) the source. */
+function cleanPending(items) {
+  return (Array.isArray(items) ? items : []).slice(0, 50).map((i) => ({
+    label: str(i && i.label).slice(0, 200),
+    value: str(i && i.value).slice(0, 1000),
+    ...(i && i.source === 'ai' ? { source: 'ai' } : {}),
+  })).filter((i) => i.label && i.value);
+}
+
+/** Tell every frame of a tab; a tab without our content script (or already closed) is ignored. */
+async function tellTab(tabId, msg) {
+  if (tabId == null) return;
+  try { await chrome.tabs.sendMessage(tabId, msg); } catch { /* no receiver */ }
+}
+
 chrome.tabs.onRemoved.addListener((tabId) => {
+  updateTabState(tabId, () => ({ paused: false, pending: [] })).catch(() => {});
   withLock(async () => {
     const queue = await getQueue();
     if (queue.activeTabId === tabId) {
@@ -680,9 +767,10 @@ const handlers = {
     const isQueueTab = !!(sender && sender.tab && queue.activeTabId === sender.tab.id && row && row.status === 'Opened');
     return { queue: isQueueTab };
   },
-  async LEARN(msg) {
+  async LEARN(msg, sender) {
     // Upsert by normalised question so the same question keeps one (latest) answer.
     const { learned = [] } = await chrome.storage.local.get('learned');
+    const saved = [];
     for (const item of msg.items || []) {
       const label = String(item.label || '').trim();
       const answer = String(item.value == null ? '' : item.value).trim();
@@ -692,18 +780,70 @@ const handlers = {
       const i = learned.findIndex((l) => JobFillMatcher.normalise(l.label) === key);
       if (i === -1) learned.push(entry);
       else learned[i] = entry;
+      saved.push({ label, value: answer });
     }
     await chrome.storage.local.set({ learned: learned.slice(-MAX_LEARNED) });
-    await queueSync('answers', (msg.items || []).map((i) => ({ question: str(i.label), answer: str(i.value), saved: today() })).filter((i) => i.question && i.answer));
+    // The answers are stored; sharing them with JobAI is best effort and must not fail the save.
+    try {
+      await queueSync('answers', saved.map((i) => ({ question: i.label, answer: i.value, saved: today() })));
+    } catch (err) {
+      log('could not queue answers for JobAI', err);
+    }
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (tabId != null && saved.length) {
+      const keys = new Set(saved.map((i) => JobFillMatcher.normalise(i.label)));
+      await updateTabState(tabId, (s) => ({ ...s, pending: s.pending.filter((p) => !keys.has(JobFillMatcher.normalise(p.label))) })).catch(() => {});
+      tellTab(tabId, { type: 'LEARNED', items: saved }); // not awaited: the sender is waiting for this reply
+    }
+    return { saved: saved.length };
+  },
+  // Dashboard edits of saved answers go through here, under the same lock as LEARN, so an edit
+  // can never overwrite an answer saved from a page at the same moment.
+  async LEARN_UPDATE(msg) {
+    const { learned = [] } = await chrome.storage.local.get('learned');
+    const key = JobFillMatcher.normalise(msg.key);
+    const i = learned.findIndex((l) => JobFillMatcher.normalise(l.label) === key);
+    if (i === -1) throw new Error('That saved answer no longer exists.');
+    const entry = { ...learned[i] };
+    if (msg.label != null && str(msg.label)) entry.label = str(msg.label);
+    if (msg.answer != null) entry.answer = str(msg.answer);
+    learned[i] = entry;
+    // Renaming a question onto another saved one keeps just the edited entry.
+    const newKey = JobFillMatcher.normalise(entry.label);
+    const kept = learned.filter((l, j) => j === i || JobFillMatcher.normalise(l.label) !== newKey);
+    await chrome.storage.local.set({ learned: kept });
+    return entry;
+  },
+  async LEARN_DELETE(msg) {
+    const { learned = [] } = await chrome.storage.local.get('learned');
+    const key = JobFillMatcher.normalise(msg.label);
+    await chrome.storage.local.set({ learned: learned.filter((l) => JobFillMatcher.normalise(l.label) !== key) });
   },
   TEST_SYNC: (msg) => testSync(msg),
   async LEARN_SUGGEST(msg, sender) {
     // Sub-frames offer suggestions to the top frame, which owns the panel.
     await chrome.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 });
   },
+  // The top frame's unanswered "Remember?" offers, kept for the next page or step of this tab.
+  async LEARN_PENDING(msg, sender) {
+    if (!sender || !sender.tab || sender.tab.id == null) return;
+    await updateTabState(sender.tab.id, (s) => ({ ...s, pending: cleanPending(msg.items) }));
+  },
+  async TAB_STATE(_msg, sender) {
+    if (!sender || !sender.tab || sender.tab.id == null) return { paused: false, pending: [] };
+    return readTabState(sender.tab.id);
+  },
+  // Pause / Resume filling on one tab: remembered for the tab, and passed to all its frames.
+  async SET_PAUSED(msg, sender) {
+    if (!sender || !sender.tab || sender.tab.id == null) return;
+    const paused = !!msg.paused;
+    await updateTabState(sender.tab.id, (s) => ({ ...s, paused }));
+    tellTab(sender.tab.id, { type: 'PAUSED', paused });
+    return { paused };
+  },
 };
 
-const UNLOCKED = new Set(['GEMINI', 'TEST_AI', 'TEST_SYNC', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST']);
+const UNLOCKED = new Set(['GEMINI', 'TEST_AI', 'TEST_SYNC', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST', 'LEARN_PENDING', 'TAB_STATE', 'SET_PAUSED']);
 
 // ---- keyboard macros -------------------------------------------------------
 // Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue

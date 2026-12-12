@@ -27,6 +27,9 @@
   const handled = new WeakSet(); // fields we already filled; observer passes leave them alone
   const frameResults = new Map(); // frameId -> { filled, total, needsAttention }
   const suggestions = new Map(); // normalised question -> { label, value }: answers offered for saving
+  // Pause in the panel stops filling on this tab, in every frame, until Resume. The background keeps
+  // it (and unsaved "Remember?" offers) per tab, so both survive moving to the next page or step.
+  let paused = false;
   // Never offer to remember anything that looks like a secret or an identity/payment number.
   const SENSITIVE = /password|passcode|\botp\b|one.?time|\bcvv\b|\bcvc\b|card number|credit|debit|\bssn\b|social security|aadhaar|aadhar|\bpan\b|passport|\bbank\b|account number|\bifsc\b|\biban\b|routing|secret|token|api key|private key|\bpin\b|captcha/i;
 
@@ -209,6 +212,50 @@
       case 'editable': return clean(el.textContent) !== '';
       default: return false;
     }
+  }
+
+  // ---- fields the user changed --------------------------------------------
+  // Anything you type, pick, tick or clear yourself is never filled again on this page: not by the
+  // watcher that refills new form steps, not by Scan & Fill (even with "overwrite" on), not by the AI.
+  // Your own input events are trusted; the ones JobFill dispatches while writing a value are not.
+  // Untrusted events at any other time (a page's own scripts) also count: that only ever errs on
+  // leaving a field alone. Waiting for the AI is not writing, so what you type meanwhile is yours.
+  const userEdited = new WeakSet();
+
+  let writing = 0; // > 0 while JobFill itself is putting a value into a field
+
+  /** Run fn as one of JobFill's own writes (sync or async); its events are not yours. */
+  function ours(fn) {
+    writing++;
+    let out;
+    try { out = fn(); } catch (err) { writing--; throw err; }
+    if (out && typeof out.then === 'function') return out.finally(() => { writing--; });
+    writing--;
+    return out;
+  }
+
+  function markUserEdit(e) {
+    if (!e.isTrusted && writing > 0) return; // our own fill
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest('#jobfill-panel')) return;
+    const el = t.closest(CONTROL_SELECTOR) || t;
+    userEdited.add(el);
+    // Choosing from a custom dropdown: the combobox that opened this list is yours too.
+    const list = el.closest('[role="listbox"]');
+    if (list) {
+      userEdited.add(list);
+      if (list.id && window.CSS && CSS.escape) document.querySelectorAll(`[aria-controls="${CSS.escape(list.id)}"],[aria-owns="${CSS.escape(list.id)}"]`).forEach((c) => userEdited.add(c));
+    }
+  }
+  document.addEventListener('input', markUserEdit, true);
+  document.addEventListener('change', markUserEdit, true);
+  // Custom radios/checkboxes/options (Google Forms and similar) change on click, without input events.
+  document.addEventListener('click', (e) => {
+    if (e.isTrusted && e.target instanceof Element && e.target.closest('[role="radio"],[role="checkbox"],[role="option"]')) markUserEdit(e);
+  }, true);
+
+  function userOwns(f) {
+    return userEdited.has(f.element) || f.options.some((o) => userEdited.has(o.el));
   }
 
   function fire(el, names) {
@@ -396,10 +443,12 @@
   /** Fill one field. Returns 'filled' | 'attention'. Never throws. */
   async function processField(f, overwrite) {
     try {
+      // A field you changed on this page is yours: never refilled, overwritten, or sent to the AI.
+      if (userOwns(f)) return hasValue(f) ? 'filled' : null;
       if (f.type === 'file') {
         if (!isResumeField(f)) return null; // other uploads are not counted
         if (hasValue(f) && !overwrite) return 'filled';
-        return fillFile(f) ? 'filled' : 'attention';
+        return ours(() => fillFile(f)) ? 'filled' : 'attention';
       }
       if (f.type !== 'checkbox' && hasValue(f) && !overwrite) return 'filled';
 
@@ -408,17 +457,19 @@
       let fromAi = false;
       if (value == null && !ctx.settings.geminiPlan) { // the plan step covers it otherwise
         value = await askGemini(f);
+        if (paused) return null; // paused while the AI was thinking: leave the field alone
         fromAi = value != null;
       }
       if (value == null) return 'attention';
-      const applied = await FILLERS[f.type](f, value);
+      if (userOwns(f)) return hasValue(f) ? 'filled' : null; // you typed here while the AI was thinking
+      const applied = await ours(() => FILLERS[f.type](f, value));
       if (!applied) {
         f.problem = f.options.length ? `"${value}" matches none of the options` : `"${value}" could not be entered`;
         return 'attention';
       }
       if (isInvalid(f)) {
         f.problem = `the page rejects "${value}": ${f.element.validationMessage}`;
-        clearField(f); // never leave a value the form refuses
+        ours(() => clearField(f)); // never leave a value the form refuses
         return 'attention';
       }
       if (fromAi) offerAiAnswer(f);
@@ -499,12 +550,13 @@
     for (const [id, raw] of Object.entries(answers)) {
       const f = fields[Number(id)];
       if (!f || raw == null || typeof raw === 'object') continue;
+      if (userOwns(f)) continue; // you changed it while the AI was thinking
       const value = String(raw).trim();
       if (!value) continue;
       if (f.options.length && !M.bestOption(value, f.options)) continue; // not an option on this form
       let ok = false;
-      try { ok = await FILLERS[f.type](f, value); } catch { ok = false; }
-      if (ok && isInvalid(f)) { clearField(f); ok = false; }
+      try { ok = await ours(() => FILLERS[f.type](f, value)); } catch { ok = false; }
+      if (ok && isInvalid(f)) { ours(() => clearField(f)); ok = false; }
       if (!ok) continue;
       handled.add(f.element);
       highlight(f, 'ai');
@@ -525,6 +577,7 @@
     setPhase('planning');
     try {
       const res = await chrome.runtime.sendMessage({ type: 'GEMINI', prompt: planPrompt(batch), json: true, resume: resumeForGemini() });
+      if (paused) { batch.forEach((f) => planned.delete(f.element)); return; } // ask again after Resume
       if (res && res.ok && res.result) await applyPlan(batch, parsePlan(res.result), result);
     } catch (err) {
       log('plan failed', err); // fields simply stay amber
@@ -566,56 +619,70 @@
     panelRoot.innerHTML = `
       <style>
         .box{font:13px/1.35 system-ui,sans-serif;background:#16181c;color:#f3f4f6;border:1px solid #2a2e35;border-radius:12px;
-             padding:8px;box-shadow:0 12px 32px rgba(0,0,0,.5);width:248px;transition:opacity .1s}
+             padding:8px;box-shadow:0 12px 32px rgba(0,0,0,.5);width:272px;transition:opacity .1s}
         .bar{display:flex;align-items:center;gap:6px;cursor:move;user-select:none;margin-bottom:7px}
+        .bar .brand{font:700 12px system-ui;color:#ff5a1f;letter-spacing:.02em}
         .bar .sp{flex:1}
         .mini{background:#1d2024;border:1px solid #2a2e35;border-radius:7px;color:#cfd3da;font:600 11px system-ui;
               padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
         .mini:hover{background:#24272d;color:#fff}
-        .scanrow{display:flex;align-items:center;gap:7px;margin-bottom:3px}
-        .scan{flex:1;background:#ff5a1f;border:0;border-radius:8px;color:#fff;font:700 13px system-ui;padding:8px;cursor:pointer}
+        .opa{width:50px;height:4px;cursor:pointer;accent-color:#ff5a1f}
+        .tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+        .scan{background:#ff5a1f;border:0;border-radius:8px;color:#fff;font:700 13px system-ui;padding:7px 10px;cursor:pointer;flex:1 1 auto}
         .scan:hover{background:#ff7a4d}
-        .opa{width:56px;height:4px;cursor:pointer;accent-color:#ff5a1f}
-        .hint2{color:#6b7280;font-size:10.5px;margin:0 0 8px 2px}
+        .qacts{display:inline-flex;gap:5px}
+        .act{flex:0 0 auto;background:#2a2e35;border:1px solid #3a3f47;border-radius:8px;color:#f3f4f6;cursor:pointer;
+             padding:6px 8px;display:inline-flex;align-items:center;gap:5px;font:600 12px system-ui}
+        .act:hover{filter:brightness(1.15)}
+        .act .ico{font-size:13px;line-height:1}
+        .act.ok{border-color:#1f6f3e;color:#4ade80}.act.bad{border-color:#7f1d1d;color:#ff8a8a}
+        .act.pz.on{border-color:#a16207;color:#fcd34d;background:#2b2412}
+        .box.icons .act.sm .lbl{display:none}
+        .body{margin-top:7px;max-height:min(60vh,420px);overflow:auto;overscroll-behavior:contain}
+        .box.min .body{display:none}
         .nav{display:flex;align-items:center;gap:6px;background:#1d2024;border:1px solid #23262c;border-radius:8px;padding:5px 8px;margin-bottom:7px}
         .nav .where{flex:1;font-weight:600;overflow-wrap:anywhere;font-size:12px}
         .arr{background:#2a2e35;border:0;border-radius:6px;color:#fff;width:22px;height:20px;cursor:pointer;font-size:13px;line-height:1;padding:0}
         .arr:hover{background:#3a3f47}
         .live{color:#a7f3d0;font-variant-numeric:tabular-nums;margin:0 0 7px 2px;min-height:15px;font-size:11.5px}
         .live:empty{display:none}
-        .chips{display:flex;gap:5px;margin-bottom:8px}.chips:empty{display:none}
+        .live.paused{color:#fcd34d}
+        .chips{display:flex;gap:5px;margin-bottom:7px}.chips:empty{display:none}
         .chip{flex:1;display:inline-flex;align-items:center;gap:5px;justify-content:center;background:#1d2024;border:1px solid #23262c;
               border-radius:7px;padding:4px 6px;font-size:11px;color:#9aa0aa}
         .chip b{color:#f3f4f6;font-weight:700}
         .dot{width:6px;height:6px;border-radius:50%}
         .dot.ok{background:#22c55e}.dot.amber{background:#f0a830}.dot.bad{background:#ef4444}
-        .acts{display:flex;gap:5px;align-items:center}
-        .act{flex:0 0 auto;background:#2a2e35;border:1px solid #3a3f47;border-radius:8px;color:#f3f4f6;cursor:pointer;
-             padding:6px 8px;display:inline-flex;align-items:center;gap:5px;font:600 12px system-ui}
-        .act:hover{filter:brightness(1.15)}
-        .act .ico{font-size:13px;line-height:1}
-        .act.ok{border-color:#1f6f3e;color:#4ade80}.act.bad{border-color:#7f1d1d;color:#ff8a8a}
+        .failrow{display:flex;margin-bottom:7px}
         .reason{flex:1;min-width:0;background:#1d2024;border:1px solid #2a2e35;border-radius:7px;color:#f3f4f6;font:inherit;font-size:11.5px;padding:5px 7px}
         .reason::placeholder{color:#6b7280}
-        .box.icons .act .lbl{display:none}
-        .learn{border-top:1px solid #2a2e35;margin:8px 0 0;padding-top:6px}.learn:empty{display:none}
+        .lstatus{font-size:11.5px;margin:0 0 6px 2px}.lstatus:empty{display:none}
+        .lstatus.ok{color:#4ade80}.lstatus.err{color:#ff8a8a}
+        .learn{border-top:1px solid #2a2e35;margin:6px 0 0;padding-top:6px}.learn:empty{display:none}
         .lhead{font-weight:600;margin-bottom:4px}.item{font-size:11.5px;margin:5px 0;overflow-wrap:anywhere}
-        .item .q{color:#9aa0aa}.item button{padding:2px 7px;margin:3px 4px 0 0;font-size:11.5px;background:#2a2e35;border:0;border-radius:6px;color:#fff;cursor:pointer}
-        .box.min .body{display:none}.box.min{width:auto}
+        .item .q{color:#9aa0aa}.item button,.learn>button{padding:2px 7px;margin:3px 4px 0 0;font-size:11.5px;background:#2a2e35;border:0;border-radius:6px;color:#fff;cursor:pointer}
+        .item button:disabled,.learn>button:disabled{opacity:.5;cursor:default}
       </style>
       <div class="box icons" id="box">
         <div class="bar" id="bar">
-          <button id="iconsBtn" class="mini" title="Show button labels">Icons</button>
-          <button id="posBtn" class="mini" title="Move to another corner">⌖ Top-Right</button>
+          <span class="brand">JobFill</span>
           <span class="sp"></span>
-          <button id="min" class="mini" title="Minimise / expand">–</button>
+          <input id="opacity" class="opa" type="range" min="35" max="100" value="100" title="Transparency">
+          <button id="iconsBtn" class="mini" title="Show button labels">Icons</button>
+          <button id="posBtn" class="mini" title="Move to another corner">⌖</button>
+          <button id="min" class="mini" title="Minimise (the buttons stay)">–</button>
+        </div>
+        <div class="tools" id="tools">
+          <button id="scan" class="scan" title="Fill this page (Alt+Shift+F)">⚡ Scan &amp; Fill</button>
+          <button id="pause" class="act pz" title="Pause filling on this tab"><span class="ico">⏸</span><span class="lbl">Pause</span></button>
+          <span class="qacts" id="acts">
+            <button id="toggle" class="act sm" title="Run the queue"><span class="ico">▶</span><span class="lbl">Run queue</span></button>
+            <button id="applied" class="act sm ok" title="Mark Applied &amp; open next (Alt+Shift+A)"><span class="ico">✓</span><span class="lbl">Applied</span></button>
+            <button id="skip" class="act sm" title="Skip — couldn’t apply (Alt+Shift+S)"><span class="ico">⊘</span><span class="lbl">Skip</span></button>
+            <button id="fail" class="act sm bad" title="Mark failed (reason below)"><span class="ico">!</span><span class="lbl">Fail</span></button>
+          </span>
         </div>
         <div class="body" id="body">
-          <div class="scanrow">
-            <button id="scan" class="scan" title="Fill this page (Alt+Shift+F)">⚡ Scan &amp; Fill</button>
-            <input id="opacity" class="opa" type="range" min="35" max="100" value="100" title="Transparency">
-          </div>
-          <div class="hint2">Alt+Shift+F</div>
           <div class="nav" id="navrow">
             <span class="where" id="where"></span>
             <button id="prev" class="arr" title="Previous job">‹</button>
@@ -623,19 +690,15 @@
           </div>
           <div class="live" id="live"></div>
           <div class="chips" id="chips"></div>
-          <div class="acts" id="acts">
-            <button id="toggle" class="act" title="Start / pause the queue"><span class="ico">⏸</span><span class="lbl">Pause</span></button>
-            <button id="applied" class="act ok" title="Mark Applied &amp; open next"><span class="ico">✓</span><span class="lbl">Applied</span></button>
-            <button id="skip" class="act" title="Skip — couldn’t apply"><span class="ico">⊘</span><span class="lbl">Skip</span></button>
-            <input id="reason" class="reason" placeholder="fail reason">
-            <button id="fail" class="act bad" title="Mark failed"><span class="ico">!</span><span class="lbl">Fail</span></button>
-          </div>
-          <div class="learn" id="empty"></div>
+          <div class="failrow" id="failrow"><input id="reason" class="reason" placeholder="fail reason (optional)"></div>
+          <div class="lstatus" id="lstatus"></div>
           <div class="learn" id="learn"></div>
+          <div class="learn" id="empty"></div>
         </div>
       </div>`;
     const send = (type, extra) => chrome.runtime.sendMessage({ type, ...extra });
-    panelRoot.getElementById('scan').onclick = () => runPass();
+    panelRoot.getElementById('scan').onclick = () => autoInit(true).catch(() => {});
+    panelRoot.getElementById('pause').onclick = () => setPaused(!paused, { share: true });
     panelRoot.getElementById('prev').onclick = () => send('GO', { delta: -1 });
     panelRoot.getElementById('next2').onclick = () => send('GO', { delta: 1 });
     panelRoot.getElementById('toggle').onclick = async () => {
@@ -647,13 +710,32 @@
     panelRoot.getElementById('skip').onclick = () => send('SKIP', { reason: 'Did not apply (skipped)' });
     panelRoot.getElementById('fail').onclick = () => send('FAIL', { reason: panelRoot.getElementById('reason').value.trim() || 'Marked failed' });
 
-    // Ambient auto-fill has no sheet queue: hide the queue bits, keep Scan & Fill + transparency.
-    if (ctx && ctx.auto) {
-      for (const id of ['navrow', 'chips', 'acts']) { const el = panelRoot.getElementById(id); if (el) el.style.display = 'none'; }
-      panelRoot.getElementById('scan').textContent = '⚡ Fill again';
-    }
     document.documentElement.appendChild(host);
+    applyMode();
+    updatePauseButton();
     initPanelChrome(host);
+  }
+
+  /** Queue tab: nav, counts and queue buttons. A page you opened yourself (or one where only an
+   *  embedded form was filled) has no queue row, so those are hidden. */
+  function applyMode() {
+    if (!panelRoot) return;
+    const queue = !!(ctx && !ctx.auto);
+    for (const id of ['navrow', 'chips', 'acts', 'failrow']) {
+      const el = panelRoot.getElementById(id);
+      if (el) el.style.display = queue ? '' : 'none';
+    }
+    panelRoot.getElementById('scan').textContent = queue ? '⚡ Scan & Fill' : '⚡ Fill again';
+    if (queue) updatePanelState();
+  }
+
+  function updatePauseButton() {
+    if (!panelRoot) return;
+    const b = panelRoot.getElementById('pause');
+    b.classList.toggle('on', paused);
+    b.querySelector('.ico').textContent = paused ? '▶' : '⏸';
+    b.querySelector('.lbl').textContent = paused ? 'Resume' : 'Pause';
+    b.title = paused ? 'Resume filling on this tab' : 'Pause filling on this tab';
   }
 
   function chipEl(kind, label, n) {
@@ -667,17 +749,18 @@
     return c;
   }
 
-  /** Keep the queue-driven bits of the panel (counts, Start/Pause icon) in sync with storage. */
+  /** Keep the queue-driven bits of the panel (counts, Run/Stop queue) in sync with storage. */
   async function updatePanelState() {
-    if (!panelRoot || (ctx && ctx.auto)) return;
+    if (!panelRoot || !ctx || ctx.auto) return;
     let queue;
     try { ({ queue } = await chrome.storage.local.get('queue')); } catch { return; }
     const rows = (queue && queue.rows) || [];
     const tg = panelRoot.getElementById('toggle');
     if (tg) {
       const running = !!(queue && queue.running);
-      tg.querySelector('.ico').textContent = running ? '⏸' : '▶';
-      tg.querySelector('.lbl').textContent = running ? 'Pause' : 'Start';
+      tg.querySelector('.ico').textContent = running ? '⏹' : '▶';
+      tg.querySelector('.lbl').textContent = running ? 'Stop queue' : 'Run queue';
+      tg.title = running ? 'Stop the queue after this job (this page keeps its answers)' : 'Run the queue';
     }
     const chips = panelRoot.getElementById('chips');
     if (chips) {
@@ -691,7 +774,9 @@
     }
   }
 
-  /** Dragging, transparency, minimise, corner-snapping, icon/label toggle — all remembered. */
+  /** Dragging, transparency, minimise, corner-snapping, icon/label toggle — all remembered.
+   *  The panel is kept on screen as it grows: a corner panel re-snaps (so a bottom one grows
+   *  upward), a dragged one is pulled back inside the window. */
   function initPanelChrome(host) {
     const box = panelRoot.getElementById('box');
     const bar = panelRoot.getElementById('bar');
@@ -700,14 +785,15 @@
     const posBtn = panelRoot.getElementById('posBtn');
     const iconsBtn = panelRoot.getElementById('iconsBtn');
     let prefs = {};
+    let ready = false;
     const save = () => { try { chrome.storage.local.set({ panelPrefs: prefs }); } catch { /* ignore */ } };
 
     const snapCorner = (corner) => {
       const w = host.offsetWidth, h = host.offsetHeight, m = 14;
       const x = /l$/.test(corner) ? m : window.innerWidth - w - m;
       const y = /^t/.test(corner) ? m : window.innerHeight - h - m;
-      host.style.left = x + 'px'; host.style.top = y + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
-      posBtn.textContent = '⌖ ' + CORNER_LABEL[corner];
+      host.style.left = Math.max(4, x) + 'px'; host.style.top = Math.max(4, y) + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
+      posBtn.title = 'Move to another corner (now ' + CORNER_LABEL[corner] + ')';
     };
     const clampXY = (x, y) => [
       Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, x)),
@@ -716,6 +802,11 @@
     const place = (x, y) => {
       const [cx, cy] = clampXY(x, y);
       host.style.left = cx + 'px'; host.style.top = cy + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
+    };
+    const keepOnScreen = () => {
+      if (!ready || dragging) return;
+      if (prefs.corner || prefs.left == null) snapCorner(prefs.corner || 'tr');
+      else place(parseInt(host.style.left, 10) || 0, parseInt(host.style.top, 10) || 0);
     };
 
     slider.addEventListener('input', () => { box.style.opacity = slider.value / 100; prefs.opacity = +slider.value; save(); });
@@ -753,23 +844,26 @@
       e.preventDefault();
     });
 
-    try {
-      chrome.storage.local.get('panelPrefs').then(({ panelPrefs }) => {
-        prefs = panelPrefs || {};
-        if (prefs.opacity) { slider.value = prefs.opacity; box.style.opacity = prefs.opacity / 100; }
-        if (prefs.min) { box.classList.add('min'); minBtn.textContent = '+'; }
-        if (prefs.icons === false) { box.classList.remove('icons'); iconsBtn.textContent = 'Labels'; }
-        if (prefs.left != null && prefs.top != null) place(prefs.left, prefs.top);
-        else snapCorner(prefs.corner || 'tr');
-      }).catch(() => snapCorner('tr'));
-    } catch { snapCorner('tr'); }
+    try { if (typeof ResizeObserver === 'function') new ResizeObserver(keepOnScreen).observe(box); } catch { /* ignore */ }
+    window.addEventListener('resize', keepOnScreen);
 
-    if (!ctx || !ctx.auto) {
-      updatePanelState();
-      try {
-        if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((ch) => { if (ch.queue) updatePanelState(); });
-      } catch { /* ignore */ }
-    }
+    const apply = () => {
+      if (prefs.opacity) { slider.value = prefs.opacity; box.style.opacity = prefs.opacity / 100; }
+      if (prefs.min) { box.classList.add('min'); minBtn.textContent = '+'; }
+      if (prefs.icons === false) { box.classList.remove('icons'); iconsBtn.textContent = 'Labels'; }
+      if (prefs.left != null && prefs.top != null) place(prefs.left, prefs.top);
+      else snapCorner(prefs.corner || 'tr');
+      ready = true;
+    };
+    try {
+      chrome.storage.local.get('panelPrefs')
+        .then(({ panelPrefs }) => { prefs = panelPrefs || {}; apply(); })
+        .catch(() => apply());
+    } catch { apply(); }
+
+    try {
+      if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((ch) => { if (ch.queue) updatePanelState(); });
+    } catch { /* ignore */ }
   }
 
   // ---- learning: offer to remember answers the user types -------------------
@@ -795,8 +889,15 @@
     return el;
   }
 
-  function renderLearn() {
-    if (!panelRoot) return;
+  let saving = false;
+
+  /** Draw the "Remember for next time?" offers (top frame only) and keep a copy with the background,
+   *  so offers you have not answered yet come back on the next page or form step of this tab. */
+  function renderLearn({ share = true } = {}) {
+    if (!IS_TOP) return;
+    if (share) msgBg({ type: 'LEARN_PENDING', items: [...suggestions.values()] });
+    if (!suggestions.size) { if (!panelRoot) return; }
+    else buildPanel(); // a form inside a frame can offer answers even when this frame filled nothing
     const box = panelRoot.getElementById('learn');
     box.replaceChildren();
     const items = [...suggestions.entries()];
@@ -806,32 +907,74 @@
       const row = mk('div', '', 'item');
       row.append(mk('span', s.label.slice(0, 80), 'q'), document.createTextNode(s.source === 'ai' ? ' → (AI) ' : ' → '), mk('b', s.value.slice(0, 80)), mk('br'));
       const save = mk('button', 'Save');
+      save.disabled = saving;
       save.onclick = () => saveLearned([s]);
       const no = mk('button', 'Not now');
+      no.disabled = saving;
       no.onclick = () => { suggestions.delete(key); renderLearn(); };
       row.append(save, no);
       box.append(row);
     }
     if (items.length > 1) {
       const all = mk('button', 'Save all');
+      all.disabled = saving;
       all.onclick = () => saveLearned(items.map(([, s]) => s));
       box.append(all);
     }
   }
 
-  function saveLearned(items) {
-    chrome.runtime.sendMessage({ type: 'LEARN', items });
+  let statusTimer = null;
+  function learnStatus(text, kind) {
+    if (!panelRoot) return;
+    const el = panelRoot.getElementById('lstatus');
+    clearTimeout(statusTimer);
+    el.textContent = text;
+    el.className = 'lstatus ' + (kind || '');
+    if (kind === 'ok') statusTimer = setTimeout(() => { el.textContent = ''; }, 2500);
+  }
+
+  /** Remember answers in this frame (the background tells the other frames, see LEARNED). */
+  function rememberLocally(items) {
     for (const { label, value } of items) {
       const key = M.normalise(label);
       suggestions.delete(key);
-      ctx.learned = (ctx.learned || []).filter((l) => M.normalise(l.label) !== key).concat({ label, answer: value });
+      if (ctx) ctx.learned = (ctx.learned || []).filter((l) => M.normalise(l.label) !== key).concat({ label, answer: value });
     }
+  }
+
+  /** Save answers, and only clear the offer once the background confirms they are stored. A failed
+   *  save keeps the offer on screen with the reason, so nothing is lost silently. */
+  async function saveLearned(items) {
+    const payload = items.map(({ label, value, source }) => (source ? { label, value, source } : { label, value }));
+    saving = true;
+    renderLearn({ share: false });
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({ type: 'LEARN', items: payload });
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      res = { ok: false, error: /context invalidated/i.test(msg) ? 'JobFill was reloaded. Reload this page to save answers here.' : msg };
+    }
+    saving = false;
+    if (res && res.ok === false) {
+      if (!IS_TOP) { // the top frame owns the panel: offer them there instead
+        for (const s of items) msgBg({ type: 'LEARN_SUGGEST', ...s });
+        return false;
+      }
+      for (const s of items) suggestions.set(M.normalise(s.label), s);
+      renderLearn();
+      learnStatus('Could not save: ' + (res.error || 'unknown error'), 'err');
+      return false;
+    }
+    rememberLocally(items);
     renderLearn();
+    learnStatus(items.length > 1 ? `Saved ${items.length} answers ✓` : 'Saved ✓', 'ok');
+    return true;
   }
 
   /** `source` 'ai' marks an AI-written answer: it is offered for review, never saved without asking. */
   function suggest(label, value, source) {
-    if (ctx.settings.learnAuto && source !== 'ai') return saveLearned([{ label, value }]);
+    if (ctx.settings.learnAuto && source !== 'ai') return void saveLearned([{ label, value }]);
     if (IS_TOP) {
       suggestions.set(M.normalise(label), { label, value, source });
       renderLearn();
@@ -895,16 +1038,20 @@
     else if (live.phase === 'ready') {
       const ai = live.ai ? ` · ${live.ai} AI-suggested (blue)` : '';
       text = `✓ Ready for you to review (${t} · ${live.done}/${live.total} filled · ${live.attention} need attention${ai})`;
+    } else if (live.phase === 'paused') {
+      text = live.total ? `⏸ Paused (${live.done}/${live.total} fields done) · Resume to fill the rest` : '⏸ Paused · nothing is filled on this tab until you Resume';
     }
-    panelRoot.getElementById('live').textContent = text;
+    const el = panelRoot.getElementById('live');
+    el.textContent = text;
+    el.classList.toggle('paused', live.phase === 'paused');
   }
 
-  /** phase: 'examining' | 'filling' | 'ready'. The spinner only animates while working. */
+  /** phase: 'examining' | 'filling' | 'planning' | 'ready' | 'paused'. The spinner only animates while working. */
   function setPhase(phase) {
     if (!IS_TOP) return; // only the top frame has a panel
     if (phase === 'examining') Object.assign(live, { startedAt: Date.now(), done: 0, total: 0, attention: 0 });
     live.phase = phase;
-    if (phase === 'ready') {
+    if (phase === 'ready' || phase === 'paused') {
       clearInterval(live.timer);
       live.timer = null;
     } else if (!live.timer) {
@@ -924,12 +1071,14 @@
   }
 
   function renderPanel() {
-    if (!panelRoot || !ctx) return;
+    if (!panelRoot) return;
     const agg = aggregate();
-    const where = [ctx.row.company, ctx.row.role].filter(Boolean).join(' · ');
-    panelRoot.getElementById('where').textContent = ctx.auto
-      ? (where || 'Autofilled this page')
-      : `#${ctx.rowIndex + 1}/${ctx.total}` + (where ? ' · ' + where : '');
+    if (ctx) {
+      const where = [ctx.row.company, ctx.row.role].filter(Boolean).join(' · ');
+      panelRoot.getElementById('where').textContent = ctx.auto
+        ? (where || 'Autofilled this page')
+        : `#${ctx.rowIndex + 1}/${ctx.total}` + (where ? ' · ' + where : '');
+    }
     const empty = panelRoot.getElementById('empty');
     empty.replaceChildren();
     if (agg.needsAttention.length) {
@@ -945,7 +1094,7 @@
       frameResults.set(FRAME_ID, result);
       renderPanel();
       // FILL_RESULT writes the queue row's notes; ambient auto-fill has no queue row, so skip it.
-      if (!(ctx && ctx.auto)) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
+      if (ctx && !ctx.auto) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
     } else if (result.total > 0) {
       chrome.runtime.sendMessage({ type: 'FRAME_RESULT', frame: FRAME_ID, ...result });
     }
@@ -957,12 +1106,16 @@
   async function runPass({ fromObserver = false } = {}) {
     if (!ctx || passRunning) return;
     passRunning = true;
+    let stopped = false;
     try {
-      ensureStyle();
+      await tabStateReady; // a tab paused on the previous page stays paused here
       buildPanel();
+      applyMode();
+      if (paused) { stopped = true; return; }
+      ensureStyle();
       if (!prefillDone && adapter.preFill) {
         prefillDone = true;
-        await adapter.preFill({ fillResume });
+        await ours(() => adapter.preFill({ fillResume }));
       }
       const overwrite = !fromObserver && !!ctx.settings.overwrite;
       const result = { filled: 0, total: 0, needsAttention: [], ai: [] };
@@ -972,6 +1125,7 @@
       live.total = fields.filter((f) => f.type !== 'file' || isResumeField(f)).length;
       setPhase('filling');
       for (const f of fields) {
+        if (paused) { stopped = true; break; } // Pause: stop between fields; Resume runs a fresh pass
         if (fromObserver && handled.has(f.element)) {
           result.total++; result.filled++;
           live.done = result.total;
@@ -994,7 +1148,8 @@
         }
         live.done = result.total;
       }
-      if (unresolved.length && planEnabled()) await planUnresolved(unresolved, result);
+      if (!stopped && unresolved.length && planEnabled()) await planUnresolved(unresolved, result);
+      if (paused) stopped = true;
       lastPassAt = Date.now();
       lastResult = result;
       report(result);
@@ -1005,6 +1160,25 @@
       if (lastResult) {
         Object.assign(live, { done: lastResult.filled, total: lastResult.total, attention: lastResult.needsAttention.length, ai: lastResult.ai.length });
       }
+      setPhase(stopped || paused ? 'paused' : 'ready');
+    }
+  }
+
+  /** Pause or resume filling on this tab. `share` tells the background, which keeps the state for
+   *  this tab and passes it to every frame (an embedded form pauses with the page around it). */
+  function setPaused(on, { share = false } = {}) {
+    on = !!on;
+    if (share) msgBg({ type: 'SET_PAUSED', paused: on });
+    if (paused === on) return;
+    paused = on;
+    updatePauseButton();
+    if (on) {
+      clearTimeout(observerTimer);
+      observerTimer = null;
+      if (!passRunning && panelRoot) setPhase('paused'); // a running pass stops at the next field
+    } else if (ctx) {
+      runPass({ fromObserver: true }); // fills only what is still empty: anything typed meanwhile stays
+    } else if (panelRoot) {
       setPhase('ready');
     }
   }
@@ -1016,10 +1190,11 @@
     observer = new MutationObserver((mutations) => {
       const relevant = mutations.some((m) => m.type === 'attributes' ||
         [...m.addedNodes].some((n) => n.nodeType === 1 && n.id !== 'jobfill-panel' && n.id !== 'jobfill-style'));
-      if (!relevant || observerTimer || refillCount >= REFILL_MAX) return;
+      if (!relevant || paused || observerTimer || refillCount >= REFILL_MAX) return;
       const wait = Math.max(REFILL_MIN_GAP_MS - (Date.now() - lastPassAt), 300);
       observerTimer = setTimeout(async () => {
         observerTimer = null;
+        if (paused) return;
         refillCount++;
         await runPass({ fromObserver: true });
       }, wait);
@@ -1044,10 +1219,17 @@
     } else if (msg.type === 'LEARN_SUGGEST' && IS_TOP) {
       suggestions.set(M.normalise(msg.label), { label: msg.label, value: msg.value, source: msg.source });
       renderLearn();
+    } else if (msg.type === 'LEARNED') {
+      // Saved from any frame of this tab: every frame fills with it from now on.
+      rememberLocally((msg.items || []).map((i) => ({ label: String(i.label || ''), value: String(i.value == null ? '' : i.value) })));
+      if (IS_TOP) renderLearn();
+    } else if (msg.type === 'PAUSED') {
+      setPaused(msg.paused);
     } else if (msg.type === 'FRAME_RESULT' && IS_TOP) {
       frameResults.set(msg.frame, { filled: msg.filled, total: msg.total, needsAttention: msg.needsAttention, ai: msg.ai || [] });
+      buildPanel(); // an embedded form was filled even if this frame had nothing to fill
       renderPanel();
-      if (!(ctx && ctx.auto)) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
+      if (ctx && !ctx.auto) chrome.runtime.sendMessage({ type: 'FILL_RESULT', ...aggregate() });
     } else if (msg.type === 'SCAN_FILL') {
       // "Scan & fill this page" from the popup: fill now, whatever the page looks like.
       autoInit(true).catch(() => {});
@@ -1130,6 +1312,22 @@
     planCalls = 0;
     runPass().then(startObserver);
   }
+
+  // This tab's pause and unsaved "Remember?" offers, kept by the background across pages and steps.
+  const tabStateReady = Promise.race([
+    msgBg({ type: 'TAB_STATE' }).then((res) => {
+      const state = res && res.ok && res.result;
+      if (!state) return;
+      if (state.paused) setPaused(true);
+      if (IS_TOP && Array.isArray(state.pending) && state.pending.length) {
+        for (const s of state.pending) {
+          if (s && s.label && s.value && !suggestions.has(M.normalise(s.label))) suggestions.set(M.normalise(s.label), s);
+        }
+        renderLearn({ share: false });
+      }
+    }).catch(() => {}),
+    sleep(1500), // never hold a fill up for long if the background is slow to answer
+  ]);
 
   // Give the page a moment to settle, then try (top frame and each sub-frame independently).
   setTimeout(() => { autoInit().catch(() => {}); }, 400);
