@@ -1,6 +1,6 @@
 {
   "name": "jobfill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "JobFill Chrome extension (Manifest V3). Load the extension/ folder unpacked.",
   "type": "commonjs",
@@ -9,7 +9,8 @@
     "icons": "node scripts/make-icons.mjs",
     "serve": "node scripts/serve.mjs",
     "e2e": "node tests/e2e/run.mjs",
-    "e2e:install": "npx @puppeteer/browsers install chrome@stable --path .cache/chrome"
+    "e2e:install": "npx @puppeteer/browsers install chrome@stable --path .cache/chrome",
+    "release": "node --test \"tests/*.test.js\" && node scripts/release.mjs"
   },
   "devDependencies": {
     "@puppeteer/browsers": "^3.2.6",

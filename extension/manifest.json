@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JobFill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Works through a sheet of job links, auto-fills each application form from your profile, and leaves the Submit click to you.",
   "permissions": ["storage", "unlimitedStorage", "tabs", "scripting", "activeTab", "downloads", "sidePanel"],
   "host_permissions": ["<all_urls>"],
