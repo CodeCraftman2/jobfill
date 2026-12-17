@@ -4,28 +4,74 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JobFill Dashboard</title>
+  <link rel="stylesheet" href="../ui/tokens.css">
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
-<div class="wrap">
-
-  <header class="hero">
+<div class="shell">
+  <aside class="side" aria-label="Sections">
     <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill</div>
-    <h1>Apply from <span class="accent">any sheet</span>,<br>to any form.</h1>
-    <p class="lede">
-      Load a spreadsheet of job links — even a messy one with several tables and hidden
-      "Apply&nbsp;Here" links. JobFill opens each job, fills the form from your profile,
-      learns your answers for next time, and waits for <em>you</em> to press Submit.
-      Nothing leaves this browser.
-    </p>
-    <div class="stats" id="statsStrip" hidden>
-      <div class="stat"><b id="statTotal">0</b><span>jobs loaded</span></div>
-      <div class="stat pending"><b id="statPending">0</b><span>to apply</span></div>
-      <div class="stat applied"><b id="statApplied">0</b><span>applied</span></div>
-      <div class="stat skipped"><b id="statSkipped">0</b><span>skipped / failed</span></div>
+    <nav class="nav" id="nav">
+      <a href="#overview" class="on"><span aria-hidden="true">▦</span> Overview</a>
+      <a href="#queue"><span aria-hidden="true">☰</span> Jobs</a>
+      <a href="#setup"><span aria-hidden="true">⬆</span> Profile &amp; files</a>
+      <a href="#resumes"><span aria-hidden="true">▤</span> Resumes</a>
+      <a href="#answers"><span aria-hidden="true">✎</span> Saved answers</a>
+      <a href="#settings"><span aria-hidden="true">⚙</span> Settings</a>
+      <a href="#shortcuts"><span aria-hidden="true">⌨</span> Shortcuts</a>
+      <button type="button" id="navMemory"><span aria-hidden="true">◎</span> Memory <b id="navConflicts" class="count" hidden></b></button>
+    </nav>
+    <div class="side-foot">Nothing leaves this browser. JobFill never clicks Submit.</div>
+  </aside>
+
+  <main class="main">
+  <header class="topbar" id="overview">
+    <div>
+      <h1 id="greeting">Overview</h1>
+      <p class="lede">Your applications at a glance. JobFill fills each form; <em>you</em> press Submit.</p>
+    </div>
+    <div class="btnrow">
+      <button id="openPanel" type="button">◧ Open side panel</button>
+      <button id="topStart" class="primary" type="button">▶ Start applying</button>
     </div>
   </header>
 
+  <section class="kpis" id="statsStrip" aria-label="Summary">
+    <div class="kpi">
+      <span class="k-label">Jobs loaded</span>
+      <b id="statTotal">0</b>
+      <span class="k-sub" id="kProgress">0% finished</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">Applied</span>
+      <b id="statApplied">0</b>
+      <span class="k-sub" id="kTrend">—</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">To apply</span>
+      <b id="statPending">0</b>
+      <span class="k-sub" id="kToday">0 applied today</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">Skipped / failed</span>
+      <b id="statSkipped">0</b>
+      <span class="k-sub" id="kRate">—</span>
+    </div>
+  </section>
+
+  <section class="duo">
+    <div class="card">
+      <div class="bar"><h2>Applications this week</h2><span class="k-sub" id="weekTotal"></span></div>
+      <div class="chart" id="weekChart" role="img" aria-label="Applications per day this week"></div>
+    </div>
+    <div class="card">
+      <div class="bar"><h2>Recent applications</h2><a class="more" href="#queue">See all</a></div>
+      <ul class="orders" id="recentList"></ul>
+      <p class="status empty" id="recentEmpty">Jobs you finish show up here.</p>
+    </div>
+  </section>
+
+  <h2 class="section-title" id="setup">Profile &amp; files</h2>
   <section class="steps">
     <div class="card step">
       <div class="chip">1</div>
@@ -56,7 +102,7 @@
     </div>
   </section>
 
-  <section class="card mapping">
+  <section class="card mapping" id="resumes">
     <h2>Resumes &amp; categories</h2>
     <p class="hint">Upload one or more resumes, then sort job titles into <b>categories</b> and choose which resume each category uses. When a job's title matches a category, that resume is attached. Order matters — the first category that matches wins. A <code>resume</code> column in the sheet overrides everything for that row.</p>
 
@@ -76,9 +122,9 @@
     <div id="starterStatus" class="status"></div>
   </section>
 
-  <section class="card queue">
+  <section class="card queue" id="queue">
     <div class="bar">
-      <h2>Queue</h2>
+      <h2>Jobs</h2>
       <div class="btnrow">
         <button id="start" class="primary">▶ Start / Resume</button>
         <button id="pause">❚❚ Pause</button>
@@ -88,14 +134,14 @@
     </div>
     <div class="tablewrap">
       <table id="queueTable">
-        <thead><tr><th>#</th><th>Company</th><th>Role</th><th>Link</th><th>Resume</th><th>Status</th><th>Applied on</th><th>Notes</th></tr></thead>
+        <thead><tr><th>#</th><th>Job</th><th>Link</th><th>Resume</th><th>Status</th><th>Applied on</th><th>Notes</th></tr></thead>
         <tbody></tbody>
       </table>
       <p id="empty" class="status empty">No jobs loaded yet — add a sheet in step 3.</p>
     </div>
   </section>
 
-  <section class="card learned">
+  <section class="card learned" id="answers">
     <h2>Saved answers <span class="tag">learns like a password manager</span></h2>
     <p class="hint">Answers JobFill learned from what you typed. They are used before your profile rules when the same, or a very similar, question appears on any site. Edit or delete any of them.</p>
     <table id="learnedTable">
@@ -104,9 +150,13 @@
     </table>
     <p id="learnedEmpty" class="status empty">Nothing saved yet. Type an answer into a field JobFill left amber, then choose Save in the panel.</p>
     <ul id="learnedErrors" class="errors"></ul>
+    <div class="btnrow">
+      <button id="openMemory" type="button">🧠 Memory page — saves by session</button>
+      <span id="conflictNote" class="status"></span>
+    </div>
   </section>
 
-  <section class="card settings">
+  <section class="card settings" id="settings">
     <h2>Settings</h2>
     <div class="setgrid">
       <label><input type="checkbox" id="autoFillOnOpen"> <b>Autofill job forms the moment I open them</b> (any job site, no sheet needed)</label>
@@ -163,7 +213,7 @@
     <button id="clearAll" class="warn">Clear all data</button>
   </section>
 
-  <section class="card shortcuts">
+  <section class="card shortcuts" id="shortcuts">
     <h2>Keyboard shortcuts <span class="tag">auto-apply macros</span></h2>
     <p class="hint">Apply without touching the mouse. Change any of these at <code>chrome://extensions/shortcuts</code>.</p>
     <table class="keys">
@@ -177,6 +227,7 @@
   </section>
 
   <footer class="foot">JobFill never clicks Submit or solves CAPTCHAs — you stay in control of every application.</footer>
+  </main>
 </div>
 
   <script src="../lib/xlsx.full.min.js"></script>
@@ -186,6 +237,7 @@
   <script src="../lib/resumes.js"></script>
   <script src="../lib/starter-rules.js"></script>
   <script src="../lib/starter-categories.js"></script>
+  <script src="../lib/stats.js"></script>
   <script src="dashboard.js"></script>
   <script src="profile-editor.js"></script>
 </body>

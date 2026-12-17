@@ -3,7 +3,7 @@
   "name": "JobFill",
   "version": "0.1.0",
   "description": "Works through a sheet of job links, auto-fills each application form from your profile, and leaves the Submit click to you.",
-  "permissions": ["storage", "unlimitedStorage", "tabs", "scripting", "activeTab", "downloads"],
+  "permissions": ["storage", "unlimitedStorage", "tabs", "scripting", "activeTab", "downloads", "sidePanel"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
@@ -19,7 +19,8 @@
     "applied_next": { "suggested_key": { "default": "Alt+Shift+A" }, "description": "JobFill: Mark Applied & open next" },
     "skip_job": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "JobFill: Skip (couldn’t apply) & next" }
   },
-  "action": { "default_popup": "popup/popup.html", "default_title": "JobFill" },
+  "action": { "default_title": "JobFill — open side panel" },
+  "side_panel": { "default_path": "sidepanel/sidepanel.html" },
   "options_page": "dashboard/dashboard.html",
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
 }

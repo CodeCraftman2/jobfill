@@ -98,7 +98,7 @@ try {
     await addRule(2, 'sales, support', 'Sales_Resume');
     // the queue table previews which resume each job will use
     await dash.waitForFunction(() => {
-      const cell = (i) => document.querySelectorAll('#queueTable tbody tr')[i].children[4].textContent;
+      const cell = (i) => document.querySelectorAll('#queueTable tbody tr')[i].children[3].textContent;
       return /Yagya_Saini_Resume \(rule "engineer"\)/.test(cell(0)) && /Sales_Resume \(rule "support"\)/.test(cell(2)) && /Yagya_Saini_Resume \(similar \(tech\)\)/.test(cell(1)) && /default/.test(cell(3));
     });
   });

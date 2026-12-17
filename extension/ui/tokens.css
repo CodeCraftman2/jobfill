@@ -1,0 +1,55 @@
+/* JobFill design tokens: clean store-admin look, light by default, dark when the system is dark. */
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #f1f2f5;
+  --bd: #e2e4e9;
+  --bd-soft: #eceef2;
+  --fg: #16181d;
+  --muted: #646b76;
+  --accent: #ff5a1f;
+  --accent-soft: #ff7a4d;
+  --accent-tint: rgba(255, 90, 31, .10);
+  --accent-ink: #c2410c;
+  --ok: #16a34a;     --ok-ink: #15803d;    --ok-tint: rgba(22, 163, 74, .11);
+  --amber: #f59e0b;  --amber-ink: #b45309; --amber-tint: rgba(245, 158, 11, .14);
+  --bad: #ef4444;    --bad-ink: #b91c1c;   --bad-tint: rgba(239, 68, 68, .11);
+  --blue: #3b82f6;   --blue-ink: #1d4ed8;  --blue-tint: rgba(59, 130, 246, .12);
+  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
+  --shadow-lg: 0 8px 24px rgba(16, 24, 40, .08);
+  --radius: 14px;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e0f12;
+    --panel: #17191d;
+    --panel-2: #1f2227;
+    --bd: #2b2f36;
+    --bd-soft: #24272d;
+    --fg: #f3f4f6;
+    --muted: #9aa0aa;
+    --accent-tint: rgba(255, 90, 31, .14);
+    --accent-ink: #ff8a5c;
+    --ok-ink: #4ade80;   --ok-tint: rgba(34, 197, 94, .14);
+    --amber-ink: #fbbf24; --amber-tint: rgba(245, 158, 11, .16);
+    --bad-ink: #f87171;  --bad-tint: rgba(239, 68, 68, .15);
+    --blue-ink: #93b4fb; --blue-tint: rgba(59, 130, 246, .16);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3);
+    --shadow-lg: 0 8px 24px rgba(0, 0, 0, .35);
+    color-scheme: dark;
+  }
+}
+
+/* status pills, shared by side panel, dashboard and memory page */
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; line-height: 1; padding: 4px 9px; border-radius: 999px; white-space: nowrap; background: var(--panel-2); color: var(--muted); }
+.pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.Applied { background: var(--ok-tint); color: var(--ok-ink); }
+.pill.Pending { background: var(--amber-tint); color: var(--amber-ink); }
+.pill.Opened { background: var(--blue-tint); color: var(--blue-ink); }
+.pill.Failed { background: var(--bad-tint); color: var(--bad-ink); }
+.pill.Skipped { background: var(--panel-2); color: var(--muted); }
+
+/* company initial avatar, like a product thumbnail */
+.thumb { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff; background: var(--accent); }

@@ -156,7 +156,7 @@ Deliver every file in full, then the README.
 | Component | Runs where | Responsibility |
 |---|---|---|
 | **Dashboard** (`dashboard/`) | Extension page | Upload profile, resume, jobs sheet; view/edit queue table; export; settings |
-| **Popup** (`popup/`) | Toolbar popup | Start / Pause / Next / Skip; shows "Row 7 of 40 · Company · Role" |
+| **Side panel** (`sidepanel/`) | Opens on toolbar-icon click | Summary KPIs, weekly chart, recent applications, Scan & Fill, Start / Pause / Next / Skip / Fail; "View more" opens the dashboard |
 | **Background** (`background.js`) | Service worker | Queue state machine, opens tabs, injects scripts, receives results |
 | **Filler** (`content/filler.js`) | Inside job page (all frames) | Detect fields → match values → fill → highlight → floating panel |
 | **Adapters** (`content/adapters.js`) | Inside job page | Site-specific quirks (see 2.7) |
@@ -175,10 +175,10 @@ jobfill/
 ├── lib/
 │   ├── matcher.js
 │   └── xlsx.full.min.js
-├── popup/
-│   ├── popup.html
-│   ├── popup.js
-│   └── popup.css
+├── sidepanel/              (replaces the popup)
+│   ├── sidepanel.html
+│   ├── sidepanel.js
+│   └── sidepanel.css
 ├── dashboard/
 │   ├── dashboard.html
 │   ├── dashboard.js

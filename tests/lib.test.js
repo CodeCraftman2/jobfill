@@ -410,3 +410,31 @@ test('memory: relatedLearned ranks saved answers by shared words and pads with w
   const long = M.relatedLearned(['Why join?'], [{ label: 'Why join us', answer: 'x'.repeat(1000) }]);
   assert.equal(long[0].answer.length, 400);
 });
+
+test('stats: counts by status, today, this week vs last week, and a 7-day series', () => {
+  const S = require('../extension/lib/stats.js');
+  const now = new Date(Date.UTC(2026, 11, 18, 9, 30));
+  const rows = [
+    { status: 'Applied', applied_on: '2026-12-18' },
+    { status: 'Applied', applied_on: '2026-12-18' },
+    { status: 'Applied', applied_on: '2026-12-13' },
+    { status: 'Applied', applied_on: '2026-12-10' }, // last week
+    { status: 'Applied', applied_on: '2026-11-01' }, // older
+    { status: 'Failed' }, { status: 'Skipped' },
+    { status: 'Opened' }, { status: 'Pending' }, {},
+  ];
+  const st = S.compute(rows, now);
+  assert.deepEqual([st.total, st.applied, st.failed, st.pending], [10, 5, 2, 3]);
+  assert.equal(st.today, 2);
+  assert.equal(st.week, 3);
+  assert.equal(st.lastWeek, 1);
+  assert.equal(st.days.length, 7);
+  assert.equal(st.days[6].day, '2026-12-18');
+  assert.equal(st.days[1].count, 1); // 13 Dec
+  assert.equal(st.successRate, 71);
+  assert.equal(st.progress, 70);
+  assert.deepEqual(S.change(3, 1), { text: '+200% vs last week', up: true });
+  assert.deepEqual(S.change(2, 0), { text: '+2 new', up: true });
+  assert.equal(S.change(0, 0), null);
+  assert.equal(S.compute([], now).successRate, null);
+});

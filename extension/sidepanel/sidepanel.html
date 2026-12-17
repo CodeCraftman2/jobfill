@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobFill</title>
+  <link rel="stylesheet" href="../ui/tokens.css">
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill</div>
+    <button id="viewMore" class="link" type="button" title="Open the full dashboard">View more →</button>
+  </header>
+
+  <section class="hello">
+    <div class="avatar" id="avatar" aria-hidden="true">?</div>
+    <div>
+      <div class="hi" id="hello">Welcome</div>
+      <div class="sub" id="profileLine">No profile yet — add your details in the dashboard.</div>
+    </div>
+  </section>
+
+  <button id="scanfill" class="cta" type="button" title="Fill the job application on this page (Alt+Shift+F)">⚡ Scan &amp; Fill this page</button>
+  <p id="scanmsg" class="note">Fills the page you're on. You always click Submit.</p>
+
+  <section class="kpis" aria-label="Summary">
+    <div class="kpi">
+      <span class="k-label">Applied today</span>
+      <b id="kToday">0</b>
+      <span class="k-sub" id="kWeek">0 this week</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">Total applied</span>
+      <b id="kApplied">0</b>
+      <span class="k-sub" id="kRate">—</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">To apply</span>
+      <b id="kPending">0</b>
+      <span class="k-sub" id="kTotal">of 0 jobs</span>
+    </div>
+    <div class="kpi">
+      <span class="k-label">Saved answers</span>
+      <b id="kAnswers">0</b>
+      <span class="k-sub" id="kConflicts">no conflicts</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>This week</h2>
+      <span class="trend" id="trend"></span>
+    </div>
+    <div class="chart" id="chart" role="img" aria-label="Applications per day this week"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Now applying</h2>
+      <span class="pill" id="runPill">Idle</span>
+    </div>
+    <div id="current" class="current empty">No job sheet loaded. Load one in the dashboard to apply through a list.</div>
+    <div class="progress" aria-hidden="true"><span id="progOk"></span><span id="progBad"></span></div>
+    <div class="progline"><span id="progText">0% done</span></div>
+    <div class="actions">
+      <button id="toggle" class="primary" type="button">▶ Start</button>
+      <button id="next" type="button" title="Mark Applied and open the next (Alt+Shift+A)">✓ Applied</button>
+      <button id="skip" type="button" title="Couldn't apply — mark failed and move on (Alt+Shift+S)">Skip</button>
+    </div>
+    <div class="failrow">
+      <input id="reason" placeholder="Fail reason (optional)" aria-label="Fail reason">
+      <button id="fail" class="danger" type="button">Fail</button>
+    </div>
+    <p id="msg" class="msg" role="status"></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Recent applications</h2>
+      <button class="link" id="allJobs" type="button">See all</button>
+    </div>
+    <ul class="orders" id="recent"></ul>
+    <p class="empty" id="recentEmpty">Nothing yet — jobs you finish show up here.</p>
+  </section>
+
+  <section class="card memory" id="memoryCard">
+    <div class="card-head">
+      <h2>Memory</h2>
+      <button class="link" id="openMemory" type="button">Open</button>
+    </div>
+    <p class="sub" id="memoryLine">Answers you save are listed per session.</p>
+  </section>
+
+  <button id="viewMore2" class="wide" type="button">View full dashboard</button>
+
+  <script src="../lib/stats.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

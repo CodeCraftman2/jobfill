@@ -37,7 +37,7 @@ jobfill/
 5. Review, click the site's own Submit, then **Mark Applied & Next**.
 6. **Export .xlsx / .csv** any time (`jobs-updated-YYYY-MM-DD`). Re-upload an exported sheet to resume: Applied rows are never reopened.
 
-The toolbar popup has Start / Pause / Applied → Next / Skip / Fail.
+Click the JobFill toolbar icon to open the **side panel**: a store-style summary (applied today and this week, a 7-day chart, success rate, recent applications, saved answers and conflicts) with Scan & Fill and the queue controls (Start / Pause / Applied → Next / Skip / Fail). **View more** opens the full dashboard, laid out like a shop admin: sidebar sections, KPI cards, the weekly chart and the jobs table with status pills. Both follow your system light/dark theme.
 
 ### What the profile can carry
 
@@ -50,6 +50,12 @@ When you type or pick an answer in a field JobFill left empty (or correct one it
 - Nothing is saved until you click Save (or turn on "Save them without asking" in Settings).
 - Fields that look like passwords, OTPs, cards, bank/account numbers, Aadhaar/PAN/passport are never offered.
 - Edit or delete anything in the dashboard's **Saved answers** table. Stored only in this browser.
+
+### Memory page and conflicts
+
+Open **Memory** from the side panel, the dashboard sidebar (or the dashboard's Saved answers card) to see every answer you saved, grouped by browser session, one line per question: new, already saved, updated (with the old answer), kept, or edited by hand. Search across sessions, download a session as CSV, or delete a session's log (your saved answers stay).
+
+If you save a **different** answer to a question JobFill already knows, it does not overwrite it. The panel on the page shows both answers with **Keep saved** / **Use new**, and the Memory page lists every open conflict (you can also type a third answer there). The toolbar icon shows how many are waiting.
 - Works for text boxes, text areas, dropdowns and radio buttons. Custom widgets (for example Google Forms dropdowns) are not captured.
 
 ### When a form asks something JobFill cannot answer (snapshot and plan)

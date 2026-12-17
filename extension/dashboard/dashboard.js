@@ -43,7 +43,16 @@ async function onProfile(file) {
   renderProfile(profile);
 }
 
+function renderGreeting(profile) {
+  const p = (profile && profile.personal) || {};
+  const first = p.firstName || String(p.fullName || '').split(' ')[0];
+  const hour = new Date().getHours();
+  const part = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
+  $('greeting').textContent = first ? `Good ${part}, ${first}` : 'Overview';
+}
+
 function renderProfile(profile) {
+  renderGreeting(profile);
   if (!profile) return setStatus('profileStatus', 'No profile loaded.');
   const name = profile.personal.fullName || profile.personal.firstName || profile.personal.email;
   setStatus('profileStatus', `Loaded: ${name} · ${(profile.rules || []).length} rules`, true);
@@ -223,15 +232,71 @@ function renderQueue(queue) {
   body.replaceChildren(...rows.map((row, i) => buildRow(row, i, queue.currentIndex === i)));
 }
 
+// ---- overview: KPI cards, weekly chart, recent applications ---------------------
+
+const el = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text; // sheet text is never parsed as HTML
+  if (cls) e.className = cls;
+  return e;
+};
+const jobTitle = (r) => String(r.role || r.title || '').trim() || 'Job';
+function jobCompany(r) {
+  const c = String(r.company || '').trim();
+  if (c) return c;
+  try { return new URL(/^[a-z]+:/i.test(r.link) ? r.link : 'https://' + r.link).hostname.replace(/^www\./, ''); } catch { return 'Unknown company'; }
+}
+/** Company initial on a colour picked from the name, like a product thumbnail. */
+function thumb(name) {
+  const t = el('span', (String(name).match(/[a-z0-9]/i) || ['?'])[0].toUpperCase(), 'thumb');
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  t.style.background = `hsl(${h} 62% 48%)`;
+  return t;
+}
+
 function renderStats(rows) {
-  const strip = $('statsStrip');
-  if (!rows.length) { strip.hidden = true; return; }
-  const by = (s) => rows.filter((r) => r.status === s).length;
-  $('statTotal').textContent = rows.length;
-  $('statPending').textContent = by('Pending') + by('Opened');
-  $('statApplied').textContent = by('Applied');
-  $('statSkipped').textContent = by('Skipped') + by('Failed');
-  strip.hidden = false;
+  const st = JobFillStats.compute(rows);
+  $('statTotal').textContent = st.total;
+  $('statPending').textContent = st.pending;
+  $('statApplied').textContent = st.applied;
+  $('statSkipped').textContent = st.failed;
+  $('kProgress').textContent = st.total ? `${st.progress}% finished` : 'load a sheet to start';
+  $('kToday').textContent = `${st.today} applied today`;
+  $('kRate').textContent = st.successRate == null ? 'no finished jobs yet' : `${st.successRate}% success rate`;
+  const ch = JobFillStats.change(st.week, st.lastWeek);
+  $('kTrend').textContent = ch ? ch.text : `${st.week} this week`;
+  $('kTrend').className = 'k-sub' + (ch ? (ch.up ? ' up' : ' down') : '');
+  $('weekTotal').textContent = `${st.week} applied in 7 days`;
+
+  const max = Math.max(1, ...st.days.map((d) => d.count));
+  const barSpace = Math.max(60, ($('weekChart').clientHeight || 200) - 50); // room left for the value and day labels
+  $('weekChart').replaceChildren(...st.days.map((d, i) => {
+    const w = el('div', null, 'col-wrap' + (d.count ? '' : ' zero') + (i === 6 ? ' today' : ''));
+    const col = el('div', null, 'col');
+    col.style.height = `${Math.round((d.count / max) * barSpace)}px`;
+    w.title = `${d.day}: ${d.count} applied`;
+    w.append(el('span', d.count ? String(d.count) : '', 'v'), col, el('span', d.label, 'd'));
+    return w;
+  }));
+  $('weekChart').setAttribute('aria-label', 'Applications per day this week: ' + st.days.map((d) => `${d.label} ${d.count}`).join(', '));
+
+  const recent = rows.map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.status && r.status !== 'Pending')
+    .sort((a, b) => (a.r.status === 'Opened' ? -1 : 0) - (b.r.status === 'Opened' ? -1 : 0) ||
+      String(b.r.applied_on || '').localeCompare(String(a.r.applied_on || '')) || b.i - a.i)
+    .slice(0, 6);
+  $('recentList').replaceChildren(...recent.map(({ r }) => {
+    const li = el('li');
+    const info = el('div', null, 'info');
+    info.append(el('div', jobTitle(r), 'role'), el('div', jobCompany(r), 'co'));
+    const right = el('div', null, 'right');
+    right.append(el('span', r.status === 'Opened' ? 'Open now' : r.status, 'pill ' + r.status));
+    if (r.applied_on) right.append(el('span', r.applied_on, 'date'));
+    li.append(thumb(jobCompany(r)), info, right);
+    return li;
+  }));
+  $('recentEmpty').hidden = recent.length > 0;
 }
 
 function buildRow(row, i, isCurrent) {
@@ -245,14 +310,19 @@ function buildRow(row, i, isCurrent) {
     tr.append(td);
   };
   cell(String(i + 1));
-  cell(row.company || '');
-  cell(row.role || '');
+  const job = el('div', null, 'jobcell');
+  const info = el('div');
+  info.append(el('div', row.role || '', 'role'), el('div', row.company || '', 'co'));
+  job.append(thumb(jobCompany(row)), info);
+  cell(job, 'job');
   const a = Object.assign(document.createElement('a'), { textContent: row.link, href: row.link, target: '_blank', rel: 'noopener' });
   cell(a, 'link');
   const { resume, reason } = pickResume(row, { ...resumeState, fuzzy: fuzzyOn });
   cell(resume ? `${resume.label} (${reason})` : reason ? `none (${reason})` : '-');
 
   const sel = document.createElement('select');
+  sel.className = 'status-sel ' + (row.status || 'Pending');
+  sel.setAttribute('aria-label', `Status of row ${i + 1}`);
   for (const s of STATUSES) sel.add(new Option(s, s, false, s === (row.status || 'Pending')));
   sel.onchange = () => send('UPDATE_ROW', { index: i, patch: patchForStatus(sel.value) });
   cell(sel);
@@ -426,7 +496,41 @@ async function init() {
   renderLearned(data.learned);
 }
 
+function renderConflictNote(list) {
+  const n = (list || []).length;
+  $('navConflicts').hidden = !n;
+  $('navConflicts').textContent = n;
+  $('conflictNote').textContent = n ? `${n} saved answer${n === 1 ? ' differs' : 's differ'} from what you typed — choose on the Memory page.` : '';
+  $('conflictNote').style.color = n ? 'var(--amber)' : '';
+}
+$('openMemory').onclick = () => send('OPEN_MEMORY');
+$('navMemory').onclick = () => send('OPEN_MEMORY');
+$('topStart').onclick = () => send('START');
+// Side panel: opened from here for this window (needs the click as a user gesture).
+$('openPanel').onclick = async () => {
+  try {
+    const win = await chrome.windows.getCurrent();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch (err) {
+    $('openPanel').title = 'Click the JobFill icon in the toolbar instead (' + err.message + ')';
+  }
+};
+
+// Sidebar: highlight the section in view.
+const navLinks = [...document.querySelectorAll('#nav a')];
+const sections = navLinks.map((a) => document.getElementById(a.hash.slice(1))).filter(Boolean);
+function markNav() {
+  let current = sections[0];
+  for (const sec of sections) if (sec.getBoundingClientRect().top <= 120) current = sec;
+  for (const a of navLinks) a.classList.toggle('on', a.hash === '#' + current.id);
+}
+addEventListener('scroll', markNav, { passive: true });
+addEventListener('hashchange', markNav);
+markNav();
+chrome.storage.local.get('learnConflicts').then((d) => renderConflictNote(d.learnConflicts));
+
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.learnConflicts) renderConflictNote(changes.learnConflicts.newValue);
   if (changes.queue) renderQueue(changes.queue.newValue);
   if (changes.profile) renderProfile(changes.profile.newValue);
   if (changes.resume || changes.resumes || changes.resumeRules || changes.defaultResumeId) {
