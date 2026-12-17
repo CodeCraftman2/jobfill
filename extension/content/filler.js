@@ -27,6 +27,7 @@
   const handled = new WeakSet(); // fields we already filled; observer passes leave them alone
   const frameResults = new Map(); // frameId -> { filled, total, needsAttention }
   const suggestions = new Map(); // normalised question -> { label, value }: answers offered for saving
+  const conflicts = new Map(); // normalised question -> conflict from the background: a different answer is already saved
   // Pause in the panel stops filling on this tab, in every frame, until Resume. The background keeps
   // it (and unsaved "Remember?" offers) per tab, so both survive moving to the next page or step.
   let paused = false;
@@ -732,6 +733,7 @@
         .lhead{font-weight:600;margin-bottom:4px}.item{font-size:11.5px;margin:5px 0;overflow-wrap:anywhere}
         .item .q{color:#9aa0aa}.item button,.learn>button{padding:2px 7px;margin:3px 4px 0 0;font-size:11.5px;background:#2a2e35;border:0;border-radius:6px;color:#fff;cursor:pointer}
         .item button:disabled,.learn>button:disabled{opacity:.5;cursor:default}
+        .lhead.conf{color:#f0a830}.item.conf{border-left:2px solid #f0a830;padding-left:6px}
       </style>
       <div class="box icons" id="box">
         <div class="bar" id="bar">
@@ -966,10 +968,11 @@
   function renderLearn({ share = true } = {}) {
     if (!IS_TOP) return;
     if (share) msgBg({ type: 'LEARN_PENDING', items: [...suggestions.values()] });
-    if (!suggestions.size) { if (!panelRoot) return; }
+    if (!suggestions.size && !conflicts.size) { if (!panelRoot) return; }
     else buildPanel(); // a form inside a frame can offer answers even when this frame filled nothing
     const box = panelRoot.getElementById('learn');
     box.replaceChildren();
+    renderConflicts(box);
     const items = [...suggestions.entries()];
     if (!items.length) return;
     box.append(mk('div', 'Remember for next time?', 'lhead'));
@@ -990,6 +993,46 @@
       all.disabled = saving;
       all.onclick = () => saveLearned(items.map(([, s]) => s));
       box.append(all);
+    }
+  }
+
+  /** "You already saved a different answer" — ask which one to keep. */
+  function renderConflicts(box) {
+    if (!conflicts.size) return;
+    box.append(mk('div', conflicts.size > 1 ? `${conflicts.size} answers differ from what you saved` : 'This answer differs from what you saved', 'lhead conf'));
+    for (const [key, c] of conflicts) {
+      const row = mk('div', '', 'item conf');
+      row.append(mk('span', c.label.slice(0, 80), 'q'), mk('br'),
+        document.createTextNode('saved: '), mk('b', c.oldAnswer.slice(0, 80)), mk('br'),
+        document.createTextNode(c.source === 'ai' ? 'new (AI): ' : 'new: '), mk('b', c.newAnswer.slice(0, 80)), mk('br'));
+      const keepOld = mk('button', 'Keep saved');
+      const useNew = mk('button', 'Use new');
+      for (const [btn, choice] of [[keepOld, 'old'], [useNew, 'new']]) {
+        btn.disabled = saving;
+        btn.onclick = () => resolveConflict(key, c, choice);
+      }
+      row.append(keepOld, useNew);
+      box.append(row);
+    }
+    const all = mk('button', 'Review in Memory page');
+    all.onclick = () => msgBg({ type: 'OPEN_MEMORY' });
+    box.append(all);
+  }
+
+  async function resolveConflict(key, c, choice) {
+    saving = true;
+    renderLearn({ share: false });
+    const res = await msgBg({ type: 'LEARN_RESOLVE', id: c.id, label: c.label, choice });
+    saving = false;
+    conflicts.delete(key); // resolved, or already resolved elsewhere (e.g. on the Memory page)
+    renderLearn({ share: false });
+    if (res && res.ok) learnStatus(choice === 'new' ? 'Updated ✓' : 'Kept the saved answer ✓', 'ok');
+    else learnStatus((res && res.error) || 'Could not save the choice', 'err');
+  }
+
+  function addConflicts(items) {
+    for (const c of items || []) {
+      if (c && c.label && c.id) conflicts.set(M.normalise(c.label), c);
     }
   }
 
@@ -1036,9 +1079,16 @@
       learnStatus('Could not save: ' + (res.error || 'unknown error'), 'err');
       return false;
     }
-    rememberLocally(items);
+    // Answers that clash with a saved one are not stored yet: the user picks one (see renderConflicts).
+    const clashed = (res && res.result && res.result.conflicts) || [];
+    const clashKeys = new Set(clashed.map((c) => M.normalise(c.label)));
+    const stored = items.filter((s) => !clashKeys.has(M.normalise(s.label)));
+    rememberLocally(stored);
+    for (const s of items) suggestions.delete(M.normalise(s.label));
+    if (IS_TOP) addConflicts(clashed); // sub-frames: the background shows them in the top frame
     renderLearn();
-    learnStatus(items.length > 1 ? `Saved ${items.length} answers ✓` : 'Saved ✓', 'ok');
+    if (clashed.length) learnStatus(stored.length ? `Saved ${stored.length} ✓ · ${clashed.length} differ from a saved answer` : 'You saved a different answer before — pick one below', 'err');
+    else learnStatus(items.length > 1 ? `Saved ${items.length} answers ✓` : 'Saved ✓', 'ok');
     return true;
   }
 
@@ -1316,6 +1366,9 @@
       // Saved from any frame of this tab: every frame fills with it from now on.
       rememberLocally((msg.items || []).map((i) => ({ label: String(i.label || ''), value: String(i.value == null ? '' : i.value) })));
       if (IS_TOP) renderLearn();
+    } else if (msg.type === 'LEARN_CONFLICTS' && IS_TOP) {
+      addConflicts(msg.items);
+      renderLearn({ share: false });
     } else if (msg.type === 'PAUSED') {
       setPaused(msg.paused);
     } else if (msg.type === 'FRAME_RESULT' && IS_TOP) {

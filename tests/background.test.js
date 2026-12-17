@@ -148,7 +148,7 @@ test('background: a PDF resume is attached to the Gemini request; other types ar
   assert.equal(JSON.parse(calls.fetch[1].init.body).contents[0].parts.length, 1);
 });
 
-test('background: the plan call asks Gemini for JSON, and LEARN upserts by question', async () => {
+test('background: the plan call asks Gemini for JSON, and LEARN keeps one entry per question', async () => {
   seed({ settings: { geminiEnabled: true, geminiKey: 'KEY', geminiPlan: true } });
   geminiReply = '{"answers":{}}';
   const res = await send({ type: 'GEMINI', prompt: 'p', json: true });
@@ -156,9 +156,68 @@ test('background: the plan call asks Gemini for JSON, and LEARN upserts by quest
   assert.deepEqual(JSON.parse(calls.fetch[0].init.body).generationConfig, { responseMimeType: 'application/json' });
 
   await send({ type: 'LEARN', items: [{ label: 'Desired salary per month', value: '30000' }] });
-  await send({ type: 'LEARN', items: [{ label: 'desired salary (per month)', value: '35000' }, { label: 'Bank account number', value: '' }] });
-  assert.equal(store.learned.length, 1); // same question, latest answer wins, blank ignored
-  assert.equal(store.learned[0].answer, '35000');
+  const res2 = await send({ type: 'LEARN', items: [{ label: 'desired salary (per month)', value: '35000' }, { label: 'Bank account number', value: '' }] });
+  assert.equal(store.learned.length, 1); // same question, blank ignored
+  assert.equal(store.learned[0].answer, '30000', 'a different answer is not saved over the old one');
+  assert.equal(res2.result.saved, 0);
+  assert.deepEqual(res2.result.conflicts.map((c) => [c.oldAnswer, c.newAnswer]), [['30000', '35000']]);
+});
+
+test('background: a different answer becomes a conflict the user resolves', async () => {
+  seed();
+  await sendFrom(4, { type: 'LEARN', items: [{ label: 'Notice period', value: '30 days' }] });
+  calls.sendMessage.length = 0;
+  let res = await sendFrom(4, { type: 'LEARN', items: [{ label: 'notice period?', value: 'Immediate' }, { label: 'City', value: 'Pune' }] });
+  assert.equal(res.result.saved, 1);
+  assert.equal(store.learnConflicts.length, 1);
+  assert.equal(store.learned.find((l) => l.label === 'Notice period').answer, '30 days');
+  await settle();
+  const told = calls.sendMessage.find((c) => c.msg.type === 'LEARN_CONFLICTS');
+  assert.equal(told.id, 4);
+  assert.equal(told.msg.items[0].newAnswer, 'Immediate');
+  assert.deepEqual(calls.sendMessage.find((c) => c.msg.type === 'LEARNED').msg.items, [{ label: 'City', value: 'Pune' }], 'only stored answers are applied');
+
+  // Saving again replaces the open conflict rather than adding a second one.
+  await send({ type: 'LEARN', items: [{ label: 'Notice period', value: '15 days' }] });
+  assert.deepEqual(store.learnConflicts.map((c) => c.newAnswer), ['15 days']);
+
+  res = await send({ type: 'LEARN_RESOLVE', id: store.learnConflicts[0].id, choice: 'new' });
+  assert.equal(res.ok, true);
+  assert.equal(store.learned.find((l) => l.label === 'Notice period').answer, '15 days');
+  assert.deepEqual(store.learnConflicts, []);
+  res = await send({ type: 'LEARN_RESOLVE', label: 'Notice period', choice: 'new' });
+  assert.equal(res.ok, false, 'already resolved');
+
+  await send({ type: 'LEARN', items: [{ label: 'City', value: 'Delhi' }] });
+  await send({ type: 'LEARN_RESOLVE', label: 'city', choice: 'old' });
+  assert.equal(store.learned.find((l) => l.label === 'City').answer, 'Pune');
+  await send({ type: 'LEARN', items: [{ label: 'City', value: 'Delhi' }] });
+  res = await send({ type: 'LEARN_RESOLVE', label: 'city', choice: 'custom', answer: '' });
+  assert.equal(res.ok, false, 'a custom choice needs an answer');
+  await send({ type: 'LEARN_RESOLVE', label: 'city', choice: 'custom', answer: 'Mumbai' });
+  assert.equal(store.learned.find((l) => l.label === 'City').answer, 'Mumbai');
+  // A save that agrees with the stored answer clears a stale conflict.
+  await send({ type: 'LEARN', items: [{ label: 'City', value: 'Goa' }] });
+  await send({ type: 'LEARN', items: [{ label: 'City', value: 'mumbai' }] });
+  assert.deepEqual(store.learnConflicts, []);
+});
+
+test('background: the memory page lists each session’s saves once per question', async () => {
+  seed();
+  await send({ type: 'LEARN', items: [{ label: 'Notice period', value: '30 days' }, { label: 'City', value: 'Pune' }] });
+  await send({ type: 'LEARN', items: [{ label: 'notice period', value: '30 days' }] });
+  await send({ type: 'LEARN', items: [{ label: 'City', value: 'Delhi' }] });
+  await send({ type: 'LEARN_RESOLVE', label: 'City', choice: 'new' });
+  await settle();
+  const sessions = store.memorySessions;
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].entries.map((e) => [e.label, e.answer, e.status, e.previous]), [
+    ['notice period', '30 days', 'new', undefined], // re-saving the same answer keeps it 'new'
+    ['City', 'Delhi', 'updated', 'Pune'],
+  ]);
+  await send({ type: 'MEMORY_DELETE_SESSION', id: sessions[0].id });
+  assert.deepEqual(store.memorySessions, []);
+  assert.equal(store.learned.length, 2, 'deleting the log keeps the saved answers');
 });
 
 test('background: TEST_GEMINI uses the typed key and model even when Gemini is switched off', async () => {
@@ -464,7 +523,7 @@ test('background: unsaved offers are kept per tab, cleaned, and cleared when sav
 
   calls.sendMessage.length = 0;
   const res = await sendFrom(9, { type: 'LEARN', items: [{ label: 'notice period', value: '30 days' }] });
-  assert.deepEqual(res, { ok: true, result: { saved: 1 } });
+  assert.deepEqual(res, { ok: true, result: { saved: 1, conflicts: [] } });
   await settle();
   state = (await sendFrom(9, { type: 'TAB_STATE' })).result;
   assert.deepEqual(state.pending.map((p) => p.label), ['Why us?'], 'the saved one is no longer pending');

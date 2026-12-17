@@ -531,3 +531,28 @@ test('typed inputs: values are converted to the format the box accepts, or left 
   assert.match(attn, /notice period/i);
   assert.match(attn, /interview time/i);
 });
+
+test('conflicts: a save that differs from a saved answer asks which to keep, and the choice is sent', async () => {
+  const { doc, sent } = await loadAndFill({
+    respond: (m) => {
+      if (m.type === 'LEARN') {
+        return { ok: true, result: { saved: 0, conflicts: [{ id: 'c1', label: m.items[0].label, oldAnswer: '25000', newAnswer: m.items[0].value }] } };
+      }
+      if (m.type === 'LEARN_RESOLVE') return { ok: true, result: { label: 'Desired salary per month', answer: '30000' } };
+      return undefined;
+    },
+  });
+  const box = learnBox(doc);
+  userTypes(doc, doc.getElementById('dsal'), '30000');
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+  await waitFor(() => /differs from what you saved/.test(box.textContent));
+  assert.match(box.textContent, /saved: 25000/);
+  assert.match(box.textContent, /new: 30000/);
+  assert.doesNotMatch(box.textContent, /Remember for next time/, 'the offer became a conflict');
+  [...box.querySelectorAll('button')].find((b) => b.textContent === 'Use new').click();
+  await waitFor(() => box.textContent === '');
+  const resolve = sent.find((m) => m.type === 'LEARN_RESOLVE');
+  assert.equal(resolve.id, 'c1');
+  assert.equal(resolve.choice, 'new');
+  assert.match(panel(doc).getElementById('lstatus').textContent, /Updated/);
+});

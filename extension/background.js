@@ -261,6 +261,13 @@ async function firstRunSetup() {
   return next;
 }
 
+// Clicking the toolbar icon opens the side panel (dashboard summary + queue controls).
+function openPanelOnClick() {
+  if (!chrome.sidePanel || !chrome.sidePanel.setPanelBehavior) return;
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((e) => log('side panel', e));
+}
+openPanelOnClick();
+
 if (chrome.runtime.onInstalled) {
   chrome.runtime.onInstalled.addListener(({ reason } = {}) => {
     if (reason === 'install') withLock(firstRunSetup).catch((e) => log('first run', e));
@@ -325,6 +332,79 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     }
   }).catch((e) => log(e));
 });
+
+// ---- memory page: what was saved in each browser session, and open conflicts -------------
+// A session lasts until the browser closes (its id lives in session storage). Each session keeps
+// one line per question (the latest save wins), so the Memory page lists every answer saved that
+// session exactly once. Conflicts (a different answer to a question already saved) wait in
+// `learnConflicts` until the user picks which answer to keep.
+
+const MAX_SESSIONS = 60;
+const MAX_SESSION_ENTRIES = 500;
+const MAX_CONFLICTS = 200;
+let memorySessionId = null; // fallback where session storage is missing
+
+async function currentSessionId() {
+  if (chrome.storage.session) {
+    const got = await chrome.storage.session.get('memorySessionId');
+    if (got.memorySessionId) return got.memorySessionId;
+  } else if (memorySessionId) return memorySessionId;
+  const id = 's' + Date.now().toString(36);
+  if (chrome.storage.session) await chrome.storage.session.set({ memorySessionId: id });
+  else memorySessionId = id;
+  return id;
+}
+
+let memoryChain = Promise.resolve();
+/** Add saves to this session's memory, unique by question. Entries: { label, answer, status, url?, source?, previous? }. */
+function recordMemory(entries) {
+  const list = (entries || []).filter((e) => e && JobFillMatcher.normalise(e.label) && str(e.answer));
+  if (!list.length) return Promise.resolve();
+  const run = memoryChain.then(async () => {
+    const id = await currentSessionId();
+    const { memorySessions = [] } = await chrome.storage.local.get('memorySessions');
+    let session = memorySessions.find((s) => s.id === id);
+    if (!session) {
+      session = { id, started: new Date().toISOString(), entries: [] };
+      memorySessions.push(session);
+    }
+    const at = new Date().toISOString();
+    for (const e of list) {
+      const key = JobFillMatcher.normalise(e.label);
+      const i = session.entries.findIndex((x) => JobFillMatcher.normalise(x.label) === key);
+      const prev = i === -1 ? null : session.entries[i];
+      // Re-saving the same answer later in the session does not demote a 'new' or 'updated' line to 'same'.
+      const status = prev && e.status === 'same' && JobFillMatcher.normalise(prev.answer) === JobFillMatcher.normalise(e.answer) ? prev.status : e.status;
+      const entry = {
+        label: str(e.label).slice(0, 200), answer: str(e.answer).slice(0, 1000), status, at,
+        ...(e.url ? { url: str(e.url).slice(0, 500) } : prev && prev.url ? { url: prev.url } : {}),
+        ...(e.source ? { source: e.source } : {}),
+        ...(e.previous ? { previous: str(e.previous).slice(0, 1000) } : {}),
+      };
+      if (i === -1) session.entries.push(entry);
+      else session.entries[i] = entry;
+    }
+    session.entries = session.entries.slice(-MAX_SESSION_ENTRIES);
+    session.updated = at;
+    await chrome.storage.local.set({ memorySessions: memorySessions.slice(-MAX_SESSIONS) });
+  });
+  memoryChain = run.catch(() => {});
+  return run;
+}
+
+/** Show the number of conflicts waiting for a decision on the toolbar icon. */
+function updateConflictBadge(count) {
+  if (!chrome.action || !chrome.action.setBadgeText) return;
+  try {
+    chrome.action.setBadgeText({ text: count ? String(Math.min(count, 99)) : '' });
+    if (count) chrome.action.setBadgeBackgroundColor({ color: '#f0a830' });
+  } catch { /* badge is cosmetic */ }
+}
+
+async function refreshConflictBadge() {
+  const { learnConflicts = [] } = await chrome.storage.local.get('learnConflicts');
+  updateConflictBadge(learnConflicts.length);
+}
 
 // ---- AI providers (optional, user's own key) ------------------------------
 // Gemini (Google) or Kimi (Moonshot AI). The geminiEnabled / geminiResume / geminiPlan settings keep
@@ -768,9 +848,14 @@ const handlers = {
     return { queue: isQueueTab };
   },
   async LEARN(msg, sender) {
-    // Upsert by normalised question so the same question keeps one (latest) answer.
-    const { learned = [] } = await chrome.storage.local.get('learned');
+    // One answer per normalised question. A new question is stored; the same answer again just
+    // refreshes its date; a *different* answer to a saved question is not stored but held as a
+    // conflict for the user to decide (in the page panel or on the Memory page).
+    const { learned = [], learnConflicts = [] } = await chrome.storage.local.get(['learned', 'learnConflicts']);
     const saved = [];
+    const memory = [];
+    const conflicts = [];
+    const url = str(msg.url || (sender && sender.tab && sender.tab.url)).slice(0, 500);
     for (const item of msg.items || []) {
       const label = String(item.label || '').trim();
       const answer = String(item.value == null ? '' : item.value).trim();
@@ -778,11 +863,23 @@ const handlers = {
       if (!key || !answer) continue;
       const entry = { label, answer, saved: today(), ...(item.source === 'ai' ? { source: 'ai' } : {}) };
       const i = learned.findIndex((l) => JobFillMatcher.normalise(l.label) === key);
+      const old = i === -1 ? null : learned[i];
+      if (old && JobFillMatcher.normalise(old.answer) !== JobFillMatcher.normalise(answer)) {
+        const c = { id: `c${Date.now().toString(36)}${conflicts.length}`, label, savedLabel: old.label, oldAnswer: old.answer, newAnswer: answer, at: new Date().toISOString(), url, ...(item.source === 'ai' ? { source: 'ai' } : {}) };
+        conflicts.push(c);
+        continue;
+      }
       if (i === -1) learned.push(entry);
-      else learned[i] = entry;
+      else learned[i] = { ...old, saved: entry.saved };
       saved.push({ label, value: answer });
+      memory.push({ label, answer, status: old ? 'same' : 'new', url, ...(item.source === 'ai' ? { source: 'ai' } : {}) });
     }
-    await chrome.storage.local.set({ learned: learned.slice(-MAX_LEARNED) });
+    // Latest conflict per question; a save that now agrees with the stored answer clears a stale one.
+    const touched = new Set([...saved, ...conflicts].map((x) => JobFillMatcher.normalise(x.label)));
+    const nextConflicts = learnConflicts.filter((c) => !touched.has(JobFillMatcher.normalise(c.label))).concat(conflicts);
+    await chrome.storage.local.set({ learned: learned.slice(-MAX_LEARNED), learnConflicts: nextConflicts.slice(-MAX_CONFLICTS) });
+    await recordMemory(memory).catch((err) => log('could not record session memory', err));
+    updateConflictBadge(nextConflicts.length);
     // The answers are stored; sharing them with JobAI is best effort and must not fail the save.
     try {
       await queueSync('answers', saved.map((i) => ({ question: i.label, answer: i.value, saved: today() })));
@@ -790,12 +887,47 @@ const handlers = {
       log('could not queue answers for JobAI', err);
     }
     const tabId = sender && sender.tab && sender.tab.id;
-    if (tabId != null && saved.length) {
-      const keys = new Set(saved.map((i) => JobFillMatcher.normalise(i.label)));
-      await updateTabState(tabId, (s) => ({ ...s, pending: s.pending.filter((p) => !keys.has(JobFillMatcher.normalise(p.label))) })).catch(() => {});
-      tellTab(tabId, { type: 'LEARNED', items: saved }); // not awaited: the sender is waiting for this reply
+    if (tabId != null && touched.size) {
+      await updateTabState(tabId, (s) => ({ ...s, pending: s.pending.filter((p) => !touched.has(JobFillMatcher.normalise(p.label))) })).catch(() => {});
+      // Not awaited: the sender is waiting for this reply.
+      if (saved.length) tellTab(tabId, { type: 'LEARNED', items: saved });
+      if (conflicts.length) tellTab(tabId, { type: 'LEARN_CONFLICTS', items: conflicts });
     }
-    return { saved: saved.length };
+    return { saved: saved.length, conflicts };
+  },
+  // The user's answer to a conflict: keep the saved answer, take the new one, or type another.
+  async LEARN_RESOLVE(msg, sender) {
+    const { learned = [], learnConflicts = [] } = await chrome.storage.local.get(['learned', 'learnConflicts']);
+    const c = learnConflicts.find((x) => x.id === msg.id) ||
+      learnConflicts.find((x) => msg.label && JobFillMatcher.normalise(x.label) === JobFillMatcher.normalise(msg.label));
+    if (!c) throw new Error('That conflict was already resolved.');
+    const key = JobFillMatcher.normalise(c.label);
+    const remaining = learnConflicts.filter((x) => x !== c);
+    let answer = null;
+    if (msg.choice === 'new') answer = c.newAnswer;
+    else if (msg.choice === 'custom') answer = str(msg.answer);
+    else if (msg.choice !== 'old') throw new Error('Choose old, new or custom.');
+    if (msg.choice === 'custom' && !answer) throw new Error('Type the answer to keep.');
+    if (answer != null) {
+      const i = learned.findIndex((l) => JobFillMatcher.normalise(l.label) === key);
+      const entry = { label: i === -1 ? c.label : learned[i].label, answer, saved: today(), ...(msg.choice === 'new' && c.source === 'ai' ? { source: 'ai' } : {}) };
+      if (i === -1) learned.push(entry);
+      else learned[i] = entry;
+    }
+    await chrome.storage.local.set({ learned: learned.slice(-MAX_LEARNED), learnConflicts: remaining });
+    updateConflictBadge(remaining.length);
+    const kept = answer == null ? c.oldAnswer : answer;
+    await recordMemory([{ label: c.label, answer: kept, status: answer == null ? 'kept' : 'updated', previous: answer == null ? c.newAnswer : c.oldAnswer, url: c.url }])
+      .catch((err) => log('could not record session memory', err));
+    if (answer != null) {
+      try { await queueSync('answers', [{ question: c.label, answer, saved: today() }]); } catch (err) { log('could not queue answers for JobAI', err); }
+    }
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (tabId != null) tellTab(tabId, { type: 'LEARNED', items: [{ label: c.label, value: kept }] });
+    return { label: c.label, answer: kept };
+  },
+  async OPEN_MEMORY() {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('memory/memory.html'), active: true });
   },
   // Dashboard edits of saved answers go through here, under the same lock as LEARN, so an edit
   // can never overwrite an answer saved from a page at the same moment.
@@ -811,13 +943,22 @@ const handlers = {
     // Renaming a question onto another saved one keeps just the edited entry.
     const newKey = JobFillMatcher.normalise(entry.label);
     const kept = learned.filter((l, j) => j === i || JobFillMatcher.normalise(l.label) !== newKey);
-    await chrome.storage.local.set({ learned: kept });
+    // Editing a question by hand settles any open conflict about it.
+    const { learnConflicts = [] } = await chrome.storage.local.get('learnConflicts');
+    const conflictsLeft = learnConflicts.filter((c) => ![key, newKey].includes(JobFillMatcher.normalise(c.label)));
+    await chrome.storage.local.set({ learned: kept, learnConflicts: conflictsLeft });
+    updateConflictBadge(conflictsLeft.length);
+    await recordMemory([{ label: entry.label, answer: entry.answer, status: 'edited' }]).catch((err) => log(err));
     return entry;
   },
   async LEARN_DELETE(msg) {
     const { learned = [] } = await chrome.storage.local.get('learned');
     const key = JobFillMatcher.normalise(msg.label);
     await chrome.storage.local.set({ learned: learned.filter((l) => JobFillMatcher.normalise(l.label) !== key) });
+  },
+  async MEMORY_DELETE_SESSION(msg) {
+    const { memorySessions = [] } = await chrome.storage.local.get('memorySessions');
+    await chrome.storage.local.set({ memorySessions: memorySessions.filter((s) => s.id !== msg.id) });
   },
   TEST_SYNC: (msg) => testSync(msg),
   async LEARN_SUGGEST(msg, sender) {
@@ -843,7 +984,7 @@ const handlers = {
   },
 };
 
-const UNLOCKED = new Set(['GEMINI', 'TEST_AI', 'TEST_SYNC', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST', 'LEARN_PENDING', 'TAB_STATE', 'SET_PAUSED']);
+const UNLOCKED = new Set(['GEMINI', 'TEST_AI', 'TEST_SYNC', 'TEST_GEMINI', 'FRAME_RESULT', 'LEARN_SUGGEST', 'LEARN_PENDING', 'TAB_STATE', 'SET_PAUSED', 'OPEN_MEMORY']);
 
 // ---- keyboard macros -------------------------------------------------------
 // Hotkeys (customise at chrome://extensions/shortcuts): fill the page, or step the queue
@@ -872,4 +1013,5 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // Send anything queued while JobAI was closed, and a profile you just edited.
 if (chrome.storage.onChanged) chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.profile) flushSync().catch(() => {}); });
-if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { flushSync().catch(() => {}); });
+if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { flushSync().catch(() => {}); refreshConflictBadge().catch(() => {}); });
+refreshConflictBadge().catch(() => {});

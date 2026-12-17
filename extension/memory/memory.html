@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobFill Memory</title>
+  <link rel="stylesheet" href="../ui/tokens.css">
+  <link rel="stylesheet" href="../dashboard/dashboard.css">
+  <link rel="stylesheet" href="memory.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div>
+      <div class="brand"><span class="logo" aria-hidden="true">◆</span> JobFill · Memory</div>
+      <h1>What you saved, session by session</h1>
+      <p class="lede">Every answer you saved, once per question. A different answer to a question JobFill already knows waits here until you choose.</p>
+    </div>
+  </header>
+  <section class="kpis">
+    <div class="kpi"><span class="k-label">Sessions</span><b id="statSessions">0</b></div>
+    <div class="kpi"><span class="k-label">Answers saved</span><b id="statAnswers">0</b></div>
+    <div class="kpi"><span class="k-label">Need your choice</span><b id="statConflicts">0</b></div>
+  </section>
+
+  <section class="card" id="conflictCard">
+    <h2>Conflicts <span class="tag">your choice needed</span></h2>
+    <p class="hint">You saved a different answer to a question JobFill already had. Nothing was overwritten — pick the one to use from now on, or type another.</p>
+    <div id="conflictList"></div>
+    <p id="conflictEmpty" class="status empty">No conflicts. Every saved answer agrees with what you typed.</p>
+    <ul id="conflictErrors" class="errors"></ul>
+  </section>
+
+  <section class="card">
+    <div class="bar">
+      <h2>Sessions</h2>
+      <div class="btnrow">
+        <input id="search" type="search" placeholder="Search questions and answers" aria-label="Search saved answers">
+        <button id="openDash" type="button">Dashboard</button>
+      </div>
+    </div>
+    <div id="sessionList"></div>
+    <p id="sessionEmpty" class="status empty">Nothing saved yet. Save an answer from the JobFill panel on any job form and it shows up here.</p>
+  </section>
+</div>
+<script src="memory.js"></script>
+</body>
+</html>
